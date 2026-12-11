@@ -1,9 +1,9 @@
 # mkvplayer — build, run and verify. `make help` lists the targets.
 #
-#   make run                          # play $(FILE) (default: shin-godzilla.mkv)
-#   make run FILE=other.mkv SUB=4     # pick a file and subtitle track (SUB=0 turns subtitles off)
+#   make run FILE=movie.mkv           # play a movie (FILE is required; there is no default)
+#   make run FILE=movie.mkv SUB=4     # also pick a subtitle track (SUB=0 turns subtitles off)
 
-FILE      ?= shin-godzilla.mkv
+FILE      ?=
 SUB       ?=
 AT        ?= 39
 SWIFTC    ?= swiftc
@@ -25,7 +25,7 @@ PLAYER_ARGS := $(if $(SUB),--sub $(SUB))
 .PHONY: help deps setup hooks build run info snapshot test clean check-file
 
 help: ## Show this help
-	@echo "Usage: make <target> [FILE=movie.mkv] [SUB=track]"
+	@echo "Usage: make <target> [FILE=movie.mkv] [SUB=track]   (FILE is required by run/info/snapshot/test)"
 	@echo
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
 
@@ -62,23 +62,27 @@ $(APP): $(BIN) Resources/Info.plist
 	@codesign --force --sign - "$@" >/dev/null 2>&1
 
 check-file:
+	@if [ -z "$(FILE)" ]; then \
+		echo "error: no movie given. Usage: make $(MAKECMDGOALS) FILE=/path/to/movie.mkv [SUB=N]" >&2; \
+		exit 1; \
+	fi
 	@if [ ! -f "$(FILE)" ]; then \
-		echo "error: movie file '$(FILE)' not found. Pass one with: make run FILE=/path/to/movie.mkv" >&2; \
+		echo "error: movie file '$(FILE)' not found." >&2; \
 		exit 1; \
 	fi
 
-run: setup build check-file ## Play FILE (optionally SUB=<track number>); logs go to build/mkvplayer.log
+run: check-file setup build ## Play FILE (optionally SUB=<track number>); logs go to build/mkvplayer.log
 	@echo "Playing $(FILE) (log: $(RUN_LOG))"
 	@open -W -n "$(APP)" --stdout "$(CURDIR)/$(RUN_LOG)" --stderr "$(CURDIR)/$(RUN_LOG)" \
 		--args "$$(cd "$$(dirname "$(FILE)")" && pwd)/$$(basename "$(FILE)")" $(PLAYER_ARGS)
 
-info: build check-file ## Print the tracks of FILE
+info: check-file build ## Print the tracks of FILE
 	@$(BIN) "$(FILE)" --info
 
-snapshot: build check-file ## Save the frame at AT seconds with subtitles to build/snapshot.png
+snapshot: check-file build ## Save the frame at AT seconds with subtitles to build/snapshot.png
 	$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/snapshot.png $(PLAYER_ARGS)
 
-test: build check-file ## Self-test: decode + subtitles snapshot, then live playback/seek check
+test: check-file build ## Self-test: decode + subtitles snapshot, then live playback/seek check
 	$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/test-snapshot.png $(PLAYER_ARGS)
 	$(BIN) "$(FILE)" --autotest $(BUILD_DIR)/test-autotest.png $(PLAYER_ARGS)
 

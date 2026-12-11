@@ -18,9 +18,9 @@ A small native macOS `.mkv` player with subtitle support, written from scratch i
 Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
-make run                                  # checks deps, installs git hooks, builds MKVPlayer.app, plays shin-godzilla.mkv
-make run FILE=/path/to/movie.mkv SUB=4    # another file / subtitle track (SUB=0 = off)
-make info                                 # list tracks
+make run FILE=/path/to/movie.mkv          # checks deps, installs git hooks, builds MKVPlayer.app, plays the movie
+make run FILE=/path/to/movie.mkv SUB=4    # also pick a subtitle track (SUB=0 = off)
+make info FILE=/path/to/movie.mkv         # list tracks
 make help                                 # all targets
 ```
 
@@ -52,8 +52,8 @@ The same actions are in the Playback, Subtitles and View menus.
 ## Testing
 
 ```sh
-make test               # snapshot + live checks (clock, seek, hotkeys, timeline click, full screen) → AUTOTEST PASSED
-make snapshot AT=120    # build/snapshot.png: frame at 2:00 with subtitles burned in
+make test FILE=movie.mkv              # snapshot + live checks (clock, seek, hotkeys, timeline click, full screen) → AUTOTEST PASSED
+make snapshot FILE=movie.mkv AT=120   # build/snapshot.png: frame at 2:00 with subtitles burned in
 ```
 
 ## Repository rules
