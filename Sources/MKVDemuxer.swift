@@ -115,6 +115,7 @@ final class MKVFile {
     let path: String
     let base: UnsafePointer<UInt8>
     let length: Int
+    private let fd: Int32
     private(set) var segmentStart = 0
     private(set) var segmentEnd = 0
     private(set) var firstCluster = 0
@@ -128,22 +129,40 @@ final class MKVFile {
 
     init(path: String) throws {
         self.path = path
-        let fd = open(path, O_RDONLY)
+        fd = open(path, O_RDONLY)
         guard fd >= 0 else { throw MKVError.open(String(cString: strerror(errno))) }
-        defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0, st.st_size > 0 else { throw MKVError.open("empty file") }
+        guard fstat(fd, &st) == 0, st.st_size > 0 else { close(fd); throw MKVError.open("empty file") }
         length = Int(st.st_size)
         guard let p = mmap(nil, length, PROT_READ, MAP_PRIVATE, fd, 0), p != MAP_FAILED else {
+            close(fd)
             throw MKVError.open("mmap failed")
         }
         base = UnsafePointer(p.assumingMemoryBound(to: UInt8.self))
         try parseHeaders()
+        if duration > 0 { readAhead = min(max(Int(Double(length) / duration * 10), 8 << 20), 64 << 20) }
     }
 
-    deinit { munmap(UnsafeMutableRawPointer(mutating: base), length) }
+    deinit {
+        munmap(UnsafeMutableRawPointer(mutating: base), length)
+        close(fd)
+    }
 
     func track(_ number: Int) -> MKVTrack? { tracks.first { $0.number == number } }
+
+    // MARK: Read-ahead
+
+    /// About 10 s of media at the file's average bitrate (8-64 MB): how far sequential readers keep the
+    /// page cache filled ahead of themselves.
+    private(set) var readAhead = 8 << 20
+
+    /// Asks the kernel to read `range` into the page cache in the background (F_RDADVISE doesn't block),
+    /// so the mmap'd pages are resident when the feed reaches them instead of faulting to disk on its queue.
+    func prefetch(_ range: Range<Int>) {
+        guard !range.isEmpty else { return }
+        var advice = radvisory(ra_offset: off_t(range.lowerBound), ra_count: Int32(range.count))
+        _ = fcntl(fd, F_RDADVISE, &advice)
+    }
 
     // MARK: EBML primitives
 
@@ -367,6 +386,7 @@ final class MKVReader {
     private var clusterEnd = 0
     private var clusterTime: Int64 = 0
     private var pending: [MKVPacket] = []
+    private var prefetchedTo = 0
 
     init(file: MKVFile, tracks: Set<Int>? = nil) {
         self.file = file
@@ -383,6 +403,11 @@ final class MKVReader {
                     clusterEnd = e.end
                     clusterTime = 0
                     pos = e.dataStart
+                    if pos + file.readAhead / 2 > prefetchedTo {      // top the window up once half is consumed
+                        let end = min(pos + file.readAhead, file.length)
+                        file.prefetch(max(pos, prefetchedTo)..<end)
+                        prefetchedTo = end
+                    }
                 } else {
                     if e.unknownSize { return nil }
                     pos = e.end
@@ -455,6 +480,7 @@ final class MKVReader {
     func seek(to time: Int64, track: Int) -> Int64 {
         pending.removeAll()
         clusterEnd = 0
+        prefetchedTo = 0
         var trackCues = file.cues.filter { $0.track == track }
         if trackCues.isEmpty { trackCues = file.cues }
         if !trackCues.isEmpty {
