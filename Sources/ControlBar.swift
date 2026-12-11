@@ -148,17 +148,20 @@ final class ControlBar: NSVisualEffectView {
         remainingLabel.stringValue = showRemaining ? "-" + formatTime(max(duration - shown, 0)) : formatTime(duration)
         playButton.setSymbol(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play")
 
-        let symbol: String
-        switch muted ? -1 : volume {
-        case ..<0: symbol = "speaker.slash.fill"
-        case ..<0.01: symbol = "speaker.fill"
-        case ..<0.34: symbol = "speaker.wave.1.fill"
-        case ..<0.67: symbol = "speaker.wave.2.fill"
-        default: symbol = "speaker.wave.3.fill"
-        }
+        let symbol = ControlBar.volumeSymbol(volume, muted: muted)
         volumeButton.setSymbol(symbol, label: muted ? "Unmute" : "Mute")
         if NSEvent.pressedMouseButtons == 0, abs(volumeSlider.floatValue - volume) > 0.001 {
             volumeSlider.floatValue = volume
+        }
+    }
+
+    static func volumeSymbol(_ volume: Float, muted: Bool) -> String {
+        switch muted ? -1 : volume {
+        case ..<0: return "speaker.slash.fill"
+        case ..<0.01: return "speaker.fill"
+        case ..<0.34: return "speaker.wave.1.fill"
+        case ..<0.67: return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
         }
     }
 

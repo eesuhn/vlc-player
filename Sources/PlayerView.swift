@@ -7,13 +7,12 @@ final class PlayerView: NSView {
     let subtitleTracks: [SubtitleTrack]
     private(set) var selectedSubtitle: Int?            // index into subtitleTracks
     private let subtitleLayer = CALayer()
-    private let osdLayer = CATextLayer()
+    private let feedback = FeedbackView()
     let controls = ControlBar()
     var timeline: TimelineView { controls.timeline }
     private let previewBubble = NSTextField(labelWithString: "")
     private var lastSubtitleKey = ""
     private var lastMouseMove = Date()
-    private var osdUntil = Date.distantPast
     private var timer: Timer?
 
     init(engine: PlaybackEngine, subtitles: [SubtitleTrack], initialSubtitle: Int?) {
@@ -26,13 +25,6 @@ final class PlayerView: NSView {
         layer?.backgroundColor = CGColor.black
         layer?.addSublayer(engine.videoLayer)
         layer?.addSublayer(subtitleLayer)
-        osdLayer.fontSize = 18
-        osdLayer.foregroundColor = CGColor.white
-        osdLayer.backgroundColor = CGColor(gray: 0, alpha: 0.55)
-        osdLayer.cornerRadius = 6
-        osdLayer.alignmentMode = .center
-        osdLayer.isHidden = true
-        layer?.addSublayer(osdLayer)
         setupControls()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
@@ -68,6 +60,7 @@ final class PlayerView: NSView {
         previewBubble.layer?.cornerRadius = 5
         previewBubble.isHidden = true
         addSubview(previewBubble)
+        addSubview(feedback)
     }
 
     override func layout() {
@@ -112,7 +105,7 @@ final class PlayerView: NSView {
 
     @objc func togglePlay() {
         engine.togglePause()
-        showOSD(engine.isPlaying ? "Play" : "Pause")
+        showFeedback(engine.isPlaying ? "play.fill" : "pause.fill")
     }
 
     /// Floating time label above the timeline while hovering or scrubbing.
@@ -129,26 +122,28 @@ final class PlayerView: NSView {
     func selectSubtitle(_ i: Int) {
         selectedSubtitle = (i >= 0 && i < subtitleTracks.count) ? i : nil
         controls.setSelectedSubtitle(selectedSubtitle)
-        showOSD(selectedSubtitle.map { "Subtitles: " + subtitleTracks[$0].label } ?? "Subtitles: Off")
+        showFeedback(selectedSubtitle == nil ? "captions.bubble" : "captions.bubble.fill",
+                     selectedSubtitle.map { subtitleTracks[$0].label } ?? "Subtitles Off")
         lastSubtitleKey = ""
     }
 
     func seek(by delta: Double) {
         let t = engine.currentTime + delta
         engine.seek(to: t)
-        showOSD("\(delta > 0 ? "»" : "«") \(formatTime(t))")
+        let amount = abs(delta) >= 60 ? 60 : 10
+        showFeedback(delta > 0 ? "goforward.\(amount)" : "gobackward.\(amount)", formatTime(max(t, 0)))
     }
 
     func jump(toFraction f: Double) {
         let t = engine.duration * min(max(f, 0), 1)
         engine.seek(to: t)
-        showOSD(formatTime(t))
+        showFeedback("clock.arrow.circlepath", formatTime(t))
     }
 
     func changeVolume(by delta: Float) {
         engine.audioRenderer.isMuted = false
         engine.volume += delta
-        showOSD("Volume \(Int((engine.volume * 100).rounded()))%")
+        showFeedback(ControlBar.volumeSymbol(engine.volume, muted: false), "\(Int((engine.volume * 100).rounded()))%")
     }
 
     func setVolume(_ v: Float) {
@@ -158,7 +153,8 @@ final class PlayerView: NSView {
 
     @objc func toggleMute() {
         engine.audioRenderer.isMuted.toggle()
-        showOSD(engine.audioRenderer.isMuted ? "Muted" : "Unmuted")
+        let muted = engine.audioRenderer.isMuted
+        showFeedback(ControlBar.volumeSymbol(engine.volume, muted: muted), muted ? "Muted" : "\(Int((engine.volume * 100).rounded()))%")
     }
 
     @objc func cycleSubtitles() {
@@ -186,7 +182,7 @@ final class PlayerView: NSView {
         case 126: changeVolume(by: 0.1)                         // ↑
         case 125: changeVolume(by: -0.1)                        // ↓
         case 115: jump(toFraction: 0)                           // home
-        case 119: engine.seek(to: engine.duration); showOSD("End")   // end
+        case 119: engine.seek(to: engine.duration); showFeedback("forward.end.fill", "End")   // end
         case 53:                                                // esc
             guard window?.styleMask.contains(.fullScreen) == true else { return false }
             toggleFullScreen()
@@ -208,17 +204,8 @@ final class PlayerView: NSView {
         return true
     }
 
-    private func showOSD(_ text: String) {
-        osdLayer.string = text
-        let w = min(CGFloat(text.count) * 10 + 40, bounds.width - 20)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        osdLayer.frame = CGRect(x: 16, y: bounds.height - 50, width: w, height: 30)
-        osdLayer.contentsScale = window?.backingScaleFactor ?? 2
-        osdLayer.isHidden = false
-        CATransaction.commit()
-        osdUntil = Date().addingTimeInterval(1.5)
-        lastMouseMove = Date()
+    private func showFeedback(_ symbol: String, _ text: String? = nil) {
+        feedback.show(symbol: symbol, text: text, in: videoRect.intersection(bounds))
     }
 
     // MARK: Periodic update
@@ -235,7 +222,6 @@ final class PlayerView: NSView {
         let pointerOnBar = !controls.isHidden && controls.frame.contains(mouse)
         setControlsVisible(!engine.isPlaying || timeline.isScrubbing || pointerOnBar
                            || Date().timeIntervalSince(lastMouseMove) < 2.5)
-        if Date() > osdUntil, !osdLayer.isHidden { osdLayer.isHidden = true }
         updateSubtitles(at: Int64(now * 1e9))
     }
 
