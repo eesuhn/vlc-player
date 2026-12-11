@@ -1,0 +1,16 @@
+# Build output (binary + Swift module cache)
+build/
+
+# Media files are test inputs, never committed
+*.mkv
+*.mka
+*.mks
+*.webm
+/*.png
+
+# macOS
+.DS_Store
+
+# Claude Code local state
+.claude/.cc-writes/
+.claude/settings.local.json
