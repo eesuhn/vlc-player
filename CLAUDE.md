@@ -32,6 +32,8 @@ make info movie.mkv                          # list tracks / cue count
   unless it installs something. Keep routine targets (`run`, `build`, …) quiet: prefix recipe lines with
   `$(Q)` (not `@`) so `make … V=1` can echo them; a rebuild prints only `Building mkvplayer…` plus
   compiler diagnostics, and an up-to-date build prints nothing.
+- Adding, deleting or renaming a file in `Sources/` forces a rebuild: the file list is recorded in
+  `build/.sources`, and when it differs the old binary is removed (mtime checks alone miss deletions).
 - `make build` compiles every file in `Sources/` with `-module-cache-path build/ModuleCache`; the
   default module cache under `/var/folders` is not writable from the Claude Code sandbox.
 - GNU Make on macOS is 3.81: no `.ONESHELL`, `!=`, or other 3.82+ features in the Makefile.

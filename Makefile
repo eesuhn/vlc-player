@@ -41,6 +41,11 @@ RUN_LOG   := $(BUILD_DIR)/mkvplayer.log
 # editing the check script or `make clean` invalidates it.
 DEPS_STAMP := $(BUILD_DIR)/.deps-ok
 SOURCES   := $(wildcard Sources/*.swift)
+# Make only notices sources that changed, not ones that were deleted or renamed. Record the file list;
+# when the set differs, drop the binary so it is rebuilt (mtimes alone can tie: make 3.81 has 1 s resolution).
+SOURCES_LIST := $(BUILD_DIR)/.sources
+_ := $(shell mkdir -p $(BUILD_DIR) && echo '$(SOURCES)' | cmp -s - $(SOURCES_LIST) \
+       || { echo '$(SOURCES)' > $(SOURCES_LIST); rm -f $(BIN); })
 # Keep in sync with LSMinimumSystemVersion (Resources/Info.plist) and scripts/check-deps.sh. Without an
 # explicit target swiftc stamps the host SDK's version, and LaunchServices refuses to open the app.
 MACOS_MIN := 14.0
