@@ -12,12 +12,14 @@ The `Makefile` is the single entry point (`make help` lists targets):
 ```sh
 make setup                                   # check toolchain (scripts/check-deps.sh) + install git hooks
 make build                                   # -> build/mkvplayer + build/MKVPlayer.app (swiftc -O, Swift 5), incremental
-make run FILE=movie.mkv [SUB=N]              # setup + build + `open` the app; SUB = MKV track number, 0 = off
-make info FILE=movie.mkv                     # list tracks / cue count
+make run movie.mkv [SUB=N]                   # setup + build + `open` the app; SUB = MKV track number, 0 = off
+make info movie.mkv                          # list tracks / cue count
 ```
 
-- `FILE` has **no default** on purpose (the user wants the movie always named explicitly): `run`,
-  `info`, `snapshot` and `test` fail fast with a usage message without it. Don't reintroduce one.
+- The movie is a **positional argument** with **no default**, both on purpose (user preference):
+  `make run movie.mkv`. The Makefile treats everything after the first of `run/info/snapshot/test`
+  as the path (rejoined with single spaces) and turns it into silent phony goals; `FILE=` still works
+  as an alternative (not both). Without a movie these targets fail fast with a usage message.
 - `make run` launches the bundle through LaunchServices (`open -W -n … --args <absolute path>`) so the
   window gets focus; stdout/stderr go to `build/mkvplayer.log`. The bare binary can still be invoked
   directly: `build/mkvplayer FILE [--sub N|--info|--snapshot|--autotest]`.
@@ -37,9 +39,9 @@ make info FILE=movie.mkv                     # list tracks / cue count
 There is no unit-test target; verify with the built-in self-test modes against a real file:
 
 ```sh
-make test FILE=shin-godzilla.mkv               # --snapshot at 0:39 + --autotest (clock, seek, → key, space, timeline click, full screen)
-make test FILE=shin-godzilla.mkv SUB=4         # same with the SRT track
-make snapshot FILE=shin-godzilla.mkv AT=1203   # build/snapshot.png at an arbitrary time
+make test shin-godzilla.mkv               # --snapshot at 0:39 + --autotest (clock, seek, → key, space, timeline click, full screen)
+make test shin-godzilla.mkv SUB=4         # same with the SRT track
+make snapshot shin-godzilla.mkv AT=1203   # build/snapshot.png at an arbitrary time
 ```
 
 `make test` must end with `AUTOTEST PASSED` (every `check:` line `ok`). Open `build/test-*.png` to check

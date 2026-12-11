@@ -1,9 +1,34 @@
 # mkvplayer — build, run and verify. `make help` lists the targets.
 #
-#   make run FILE=movie.mkv           # play a movie (FILE is required; there is no default)
-#   make run FILE=movie.mkv SUB=4     # also pick a subtitle track (SUB=0 turns subtitles off)
+#   make run movie.mkv                # play a movie (required; there is no default)
+#   make run movie.mkv SUB=4          # also pick a subtitle track (SUB=0 turns subtitles off)
+#   make run FILE="odd  name.mkv"     # FILE= still works, e.g. for names with repeated spaces
 
 FILE      ?=
+MOVIE_GOALS := run info snapshot test
+EMPTY :=
+SPACE := $(EMPTY) $(EMPTY)
+
+# Accept the movie as a plain argument: in `make run movie.mkv` everything after the first goal is
+# taken as the path (rejoined with single spaces, so quoted names with spaces work) and turned into a
+# silent phony goal so make doesn't try to build it.
+ifneq ($(filter $(MOVIE_GOALS),$(firstword $(MAKECMDGOALS))),)
+  MOVIE_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+  ifneq ($(MOVIE_ARGS),)
+    ifeq ($(origin FILE),command line)
+      $(error give the movie either as an argument or as FILE=, not both)
+    endif
+    FILE := $(MOVIE_ARGS)
+    .PHONY: $(MOVIE_ARGS)
+    $(eval $(MOVIE_ARGS):;@:)
+    ifneq ($(words $(MOVIE_ARGS)),1)
+      # A quoted name with spaces arrives as a single goal; it can only be named with escaped spaces.
+      MOVIE_GOAL := $(subst $(SPACE),\$(SPACE),$(MOVIE_ARGS))
+      .PHONY: $(MOVIE_GOAL)
+      $(eval $(MOVIE_GOAL):;@:)
+    endif
+  endif
+endif
 SUB       ?=
 AT        ?= 39
 SWIFTC    ?= swiftc
@@ -25,7 +50,7 @@ PLAYER_ARGS := $(if $(SUB),--sub $(SUB))
 .PHONY: help deps setup hooks build run info snapshot test clean check-file
 
 help: ## Show this help
-	@echo "Usage: make <target> [FILE=movie.mkv] [SUB=track]   (FILE is required by run/info/snapshot/test)"
+	@echo "Usage: make <target> [movie.mkv] [SUB=track]   (run/info/snapshot/test need a movie)"
 	@echo
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
 
@@ -63,7 +88,7 @@ $(APP): $(BIN) Resources/Info.plist
 
 check-file:
 	@if [ -z "$(FILE)" ]; then \
-		echo "error: no movie given. Usage: make $(MAKECMDGOALS) FILE=/path/to/movie.mkv [SUB=N]" >&2; \
+		echo "error: no movie given. Usage: make $(firstword $(MAKECMDGOALS)) /path/to/movie.mkv [SUB=N]" >&2; \
 		exit 1; \
 	fi
 	@if [ ! -f "$(FILE)" ]; then \
@@ -71,18 +96,18 @@ check-file:
 		exit 1; \
 	fi
 
-run: check-file setup build ## Play FILE (optionally SUB=<track number>); logs go to build/mkvplayer.log
+run: check-file setup build ## Play a movie: make run movie.mkv [SUB=N]; logs go to build/mkvplayer.log
 	@echo "Playing $(FILE) (log: $(RUN_LOG))"
 	@open -W -n "$(APP)" --stdout "$(CURDIR)/$(RUN_LOG)" --stderr "$(CURDIR)/$(RUN_LOG)" \
 		--args "$$(cd "$$(dirname "$(FILE)")" && pwd)/$$(basename "$(FILE)")" $(PLAYER_ARGS)
 
-info: check-file build ## Print the tracks of FILE
+info: check-file build ## Print the tracks: make info movie.mkv
 	@$(BIN) "$(FILE)" --info
 
-snapshot: check-file build ## Save the frame at AT seconds with subtitles to build/snapshot.png
+snapshot: check-file build ## Frame at AT seconds + subtitles → build/snapshot.png: make snapshot movie.mkv AT=120
 	$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/snapshot.png $(PLAYER_ARGS)
 
-test: check-file build ## Self-test: decode + subtitles snapshot, then live playback/seek check
+test: check-file build ## Self-test on a movie: snapshot, then live playback/seek/input checks
 	$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/test-snapshot.png $(PLAYER_ARGS)
 	$(BIN) "$(FILE)" --autotest $(BUILD_DIR)/test-autotest.png $(PLAYER_ARGS)
 
