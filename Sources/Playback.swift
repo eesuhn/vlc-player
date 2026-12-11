@@ -194,7 +194,12 @@ final class PlaybackEngine {
         file.duration > 0 ? file.duration : Double(lastPts) / 1e9
     }
     var currentTime: Double { pendingSeek ?? max(0, CMTimeGetSeconds(synchronizer.currentTime())) }
-    var reachedEnd: Bool { queue.sync { eof } && currentTime * 1e9 >= Double(lastPts) }
+    /// Polled from the 30 Hz UI tick, so main must only wait for `queue` near the end: during a seek `queue`
+    /// is busy refilling the renderers and the wait stalled the UI 100-250 ms. While a seek is pending,
+    /// `currentTime` is its target, which can lie past the stale `lastPts`, hence the `pendingSeek` test.
+    var reachedEnd: Bool {
+        pendingSeek == nil && currentTime * 1e9 >= Double(lastPts) && queue.sync { eof }
+    }
 
     init(file: MKVFile) {
         self.file = file
