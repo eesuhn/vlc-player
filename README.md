@@ -18,20 +18,41 @@ A small native macOS `.mkv` player with subtitle support, written from scratch i
 Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
-make run                                  # checks deps, installs git hooks, builds, plays shin-godzilla.mkv
+make run                                  # checks deps, installs git hooks, builds MKVPlayer.app, plays shin-godzilla.mkv
 make run FILE=/path/to/movie.mkv SUB=4    # another file / subtitle track (SUB=0 = off)
 make info                                 # list tracks
 make help                                 # all targets
 ```
 
-Keys: `space` play/pause · `←/→` ±10 s (`shift` ±60 s) · `↑/↓` volume · `m` mute ·
-`s` cycle subtitles · `f` / double-click fullscreen · `q` quit. The bottom bar (shown on mouse move)
-has a seek slider and a subtitle track menu.
+`make run` opens `build/MKVPlayer.app` and waits until you quit; the player's log goes to
+`build/mkvplayer.log`.
+
+## Using the player
+
+Move the mouse to show the control bar (it fades out after 2.5 s of playback without movement):
+elapsed / remaining time (click it to show the total) around a timeline you can click or drag to seek,
+with a time preview while hovering; skip ±10 s and play/pause on the left; volume, subtitle track
+menu and full screen on the right. Click the video to play/pause, double-click for full screen.
+Subtitles move up while the bar is visible so it never covers them.
+
+| Key | Action |
+|---|---|
+| `space` / `k` | play / pause |
+| `←` `→` / `j` `l` | back / forward 10 s (`shift`+arrow: 1 min) |
+| `↑` `↓` | volume ±10 % |
+| `m` | mute |
+| `0`–`9` | jump to 0 %–90 % |
+| `home` / `end` | start / end |
+| `s` / `c` | next subtitle track (incl. off) |
+| `f` / `⌃⌘F` | full screen (`esc` leaves it) |
+| `q` / `⌘Q` | quit |
+
+The same actions are in the Playback, Subtitles and View menus.
 
 ## Testing
 
 ```sh
-make test               # decode + subtitle snapshot, then live play/seek check → must print AUTOTEST PASSED
+make test               # snapshot + live checks (clock, seek, hotkeys, timeline click, full screen) → AUTOTEST PASSED
 make snapshot AT=120    # build/snapshot.png: frame at 2:00 with subtitles burned in
 ```
 

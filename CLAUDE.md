@@ -11,12 +11,18 @@ The `Makefile` is the single entry point (`make help` lists targets):
 
 ```sh
 make setup                                   # check toolchain (scripts/check-deps.sh) + install git hooks
-make build                                   # -> build/mkvplayer (swiftc -O, Swift 5 mode), incremental
-make run [FILE=movie.mkv] [SUB=N]            # setup + build + play; SUB = MKV track number, 0 = off
+make build                                   # -> build/mkvplayer + build/MKVPlayer.app (swiftc -O, Swift 5), incremental
+make run [FILE=movie.mkv] [SUB=N]            # setup + build + `open` the app; SUB = MKV track number, 0 = off
 make info [FILE=...]                         # list tracks / cue count
 ```
 
-- The binary can also be invoked directly: `build/mkvplayer FILE [--sub N|--info|--snapshot|--autotest]`.
+- `make run` launches the bundle through LaunchServices (`open -W -n … --args <absolute path>`) so the
+  window gets focus; stdout/stderr go to `build/mkvplayer.log`. The bare binary can still be invoked
+  directly: `build/mkvplayer FILE [--sub N|--info|--snapshot|--autotest]`.
+- The build pins `-target <arch>-apple-macos14.0` (`MACOS_MIN`). Without it swiftc stamps the host SDK
+  version as the minimum OS and LaunchServices refuses the app (`-10825`). Keep `MACOS_MIN`,
+  `LSMinimumSystemVersion` in `Resources/Info.plist` and `scripts/check-deps.sh` in sync; newer APIs
+  need `if #available`.
 - `make build` compiles every file in `Sources/` with `-module-cache-path build/ModuleCache`; the
   default module cache under `/var/folders` is not writable from the Claude Code sandbox.
 - GNU Make on macOS is 3.81: no `.ONESHELL`, `!=`, or other 3.82+ features in the Makefile.
@@ -29,13 +35,15 @@ make info [FILE=...]                         # list tracks / cue count
 There is no unit-test target; verify with the built-in self-test modes against a real file:
 
 ```sh
-make test                 # --snapshot at 0:39 + --autotest (play 3s, seek to 20:00, check clock, grab displayed frame)
+make test                 # --snapshot at 0:39 + --autotest (clock, seek, → key, space, timeline click, full screen)
 make test SUB=4           # same with the SRT track
 make snapshot AT=1203     # build/snapshot.png at an arbitrary time
 ```
 
-`make test` must end with `AUTOTEST PASSED`. Open `build/test-*.png` to check the picture and
-subtitle placement.
+`make test` must end with `AUTOTEST PASSED` (every `check:` line `ok`). Open `build/test-*.png` to check
+the picture and subtitle placement; `build/test-autotest-ui.png` captures the whole window (control
+bar, subtitles over the frame), so look at it after any UI change. New UI behaviour should get a
+step in the `--autotest` sequence in `main.swift`, driven by `NSApp.postEvent` (real event path).
 
 **Sandbox gotcha:** inside the Claude Code sandbox, VideoToolbox fails with `-12911`
 (`kVTVideoDecoderMalfunctionErr`) because hardware-decoder access is blocked, and the GUI cannot
@@ -54,7 +62,12 @@ PGS subtitles zlib-compressed (track 3, default), SRT (track 4). Good subtitle t
 | `PGS.swift` | `PGSParser` (PCS/PDS/ODS/END segment state machine → `PGSDisplay`) and `PGSObject.makeImage()` (RLE + BT.709 YCbCr palette → `CGImage`, decoded lazily on display). |
 | `Subtitles.swift` | `SubtitleTrack` (cue storage + binary-search `active(at:)`), `SubtitleScanner` (background pre-scan of all subtitle blocks), `SubtitleRenderer` (text/PGS → positioned `SubtitleSprite`s). |
 | `Playback.swift` | Format descriptions (hvcC/avcC/av1C atoms, AAC ES_Descriptor cookie), `CMSampleBuffer` builders, `PlaybackEngine` (feeds `AVSampleBufferDisplayLayer` + `AVSampleBufferAudioRenderer` under one `AVSampleBufferRenderSynchronizer`). |
-| `PlayerUI.swift` | `PlayerView` (layers, controls bar, keyboard, 30 Hz tick for time/subtitles) and `AppDelegate` (window, subtitle scan thread). |
+| `PlayerView.swift` | `PlayerView`: video layer, subtitle host view (lifted above the bar), player actions + `handleKey`, click/double-click, control fade, 30 Hz `tick()`. |
+| `ControlBar.swift` | `ControlBar` HUD (time labels, timeline, transport, volume, subtitle menu, full screen) and `HUDButton`; `subtitleMenuItems` shared with the menu bar. |
+| `TimelineView.swift` | Custom seek bar: click to jump, drag to scrub, hover preview; seeks once on mouse-up. |
+| `FeedbackView.swift` | Centre badge (SF Symbol + label) confirming actions, fades out, click-through. |
+| `AppDelegate.swift` | Window setup, window-level key monitor, Playback/Subtitles/View menus, subtitle scan thread. |
+| `Util.swift` | `formatTime`, `log`. |
 | `main.swift` | CLI parsing, `--info`, `--snapshot` (direct `VTDecompressionSession`), `--autotest`, app launch. |
 
 Conventions and invariants:
@@ -70,6 +83,14 @@ Conventions and invariants:
 - **PGS geometry:** the PGS canvas (often 1920x1080) is mapped onto the video by width, vertically
   centred, then clamped into the view — needed for cropped encodes (1920x804).
 - One `MKVFile` (mmap) is shared; create a separate `MKVReader` per consumer instead of sharing cursors.
+- **Keyboard:** hotkeys go through the `NSEvent` local monitor in `AppDelegate` → `PlayerView.handleKey`,
+  never `keyDown`, so they work whatever has focus. Every control must refuse first responder
+  (`HUDButton` does; set `refusesFirstResponder` on anything else) or it will swallow space/arrows.
+  Add a new shortcut in `handleKey` and, if user-facing, in the menus and the README table.
+- **Mouse:** controls accept the first click (`acceptsFirstMouse`); the video area does not, so
+  activating the window never toggles playback. Non-interactive overlays override `hitTest` → nil.
+- **Overlays stack as subviews** (video layer < subtitle view < control bar < preview bubble < feedback);
+  don't add raw sublayers next to subview layers, their order isn't guaranteed.
 - Match the existing style: small focused types, `// MARK:` sections, comments only where the
   format/API behaviour isn't obvious.
 
