@@ -58,11 +58,12 @@ final class SubtitleTrack {
 // MARK: - Scanning
 
 enum SubtitleScanner {
-    /// Reads every subtitle block in the file (skipping audio/video payloads) and reports cues in batches.
+    /// Reads every subtitle block of `tracks` and reports cues in batches. Tracks the Cues index points into
+    /// block by block (mkvmerge indexes every subtitle block) are read straight from those blocks; the rest
+    /// need a walk over all clusters, which pages in the whole file (4+ GB, seconds on a cold start).
     static func scan(file: MKVFile, tracks: [SubtitleTrack], until limit: Int64 = .max,
                      batch: (_ text: [Int: [TextCue]], _ pgs: [Int: [PGSDisplay]]) -> Void) {
         let byNumber = Dictionary(uniqueKeysWithValues: tracks.map { ($0.info.number, $0) })
-        let reader = MKVReader(file: file, tracks: Set(byNumber.keys))
         var parsers = [Int: PGSParser]()
         var text = [Int: [TextCue]]()
         var pgs = [Int: [PGSDisplay]]()
@@ -81,9 +82,8 @@ enum SubtitleScanner {
             lastFlush = Date()
         }
 
-        while let pkt = reader.next() {
-            if pkt.pts > limit { break }
-            guard let t = byNumber[pkt.track] else { continue }
+        func handle(_ pkt: MKVPacket) {
+            guard let t = byNumber[pkt.track] else { return }
             if t.isBitmap {
                 let parser = parsers[pkt.track] ?? PGSParser()
                 parsers[pkt.track] = parser
@@ -95,6 +95,21 @@ enum SubtitleScanner {
             }
             pending += 1
             if pending >= 50 || Date().timeIntervalSince(lastFlush) > 0.25 { flush(final: false) }
+        }
+
+        let indexed = file.cues.filter { byNumber[$0.track] != nil && $0.block != nil && $0.time <= limit }
+            .map { (time: $0.time, cluster: $0.pos, block: $0.block!) }
+            .sorted { ($0.time, $0.cluster, $0.block) < ($1.time, $1.cluster, $1.block) }
+        let reader = MKVReader(file: file, tracks: Set(byNumber.keys))
+        var seen = Set<Int>()           // several cue points can name the same block
+        for c in indexed where seen.insert(c.cluster + c.block).inserted {
+            reader.block(cluster: c.cluster, relativePosition: c.block).filter { $0.pts <= limit }.forEach(handle)
+        }
+
+        let unindexed = Set(byNumber.keys).subtracting(file.cues.filter { $0.block != nil }.map(\.track))
+        if !unindexed.isEmpty {
+            let walker = MKVReader(file: file, tracks: unindexed)
+            while let pkt = walker.next(), pkt.pts <= limit { handle(pkt) }
         }
         flush(final: true)
     }

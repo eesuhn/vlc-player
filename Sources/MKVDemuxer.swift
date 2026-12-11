@@ -44,6 +44,7 @@ enum EBMLID {
     static let cueTrackPositions: UInt32 = 0xB7
     static let cueTrack: UInt32 = 0xF7
     static let cueClusterPosition: UInt32 = 0xF1
+    static let cueRelativePosition: UInt32 = 0xF0
     static let cluster: UInt32 = 0x1F43B675
     static let clusterTimecode: UInt32 = 0xE7
     static let simpleBlock: UInt32 = 0xA3
@@ -121,7 +122,9 @@ final class MKVFile {
     private(set) var duration: Double = 0        // seconds
     private(set) var title = ""
     private(set) var tracks: [MKVTrack] = []
-    private(set) var cues: [(track: Int, time: Int64, pos: Int)] = []
+    /// `pos` is the cluster's file offset; `block`, when the muxer wrote CueRelativePosition, is the offset of
+    /// the indexed block inside that cluster's data (mkvmerge indexes every subtitle block this way).
+    private(set) var cues: [(track: Int, time: Int64, pos: Int, block: Int?)] = []
 
     init(path: String) throws {
         self.path = path
@@ -332,22 +335,24 @@ final class MKVFile {
     }
 
     private func parseCues(_ e: EBMLElement) {
-        var out = [(track: Int, time: Int64, pos: Int)]()
+        var out = [(track: Int, time: Int64, pos: Int, block: Int?)]()
         for cp in children(of: e) where cp.id == EBMLID.cuePoint {
             var time: Int64 = 0
-            var positions = [(Int, Int)]()
+            var positions = [(Int, Int, Int?)]()
             for c in children(of: cp) {
                 if c.id == EBMLID.cueTime { time = Int64(uint(c)) * timecodeScale }
                 if c.id == EBMLID.cueTrackPositions {
                     var trk = 0, pos = -1
+                    var rel: Int?
                     for x in children(of: c) {
                         if x.id == EBMLID.cueTrack { trk = Int(uint(x)) }
                         if x.id == EBMLID.cueClusterPosition { pos = Int(uint(x)) }
+                        if x.id == EBMLID.cueRelativePosition { rel = Int(uint(x)) }
                     }
-                    if pos >= 0 { positions.append((trk, segmentStart + pos)) }
+                    if pos >= 0 { positions.append((trk, segmentStart + pos, rel)) }
                 }
             }
-            for (trk, pos) in positions { out.append((trk, time, pos)) }
+            for (trk, pos, rel) in positions { out.append((trk, time, pos, rel)) }
         }
         cues = out.sorted { $0.time < $1.time }
     }
@@ -393,30 +398,54 @@ final class MKVReader {
                 continue
             }
             pos = e.end
-            switch e.id {
-            case EBMLID.clusterTimecode:
-                clusterTime = Int64(file.uint(e))
-            case EBMLID.simpleBlock:
-                parseBlock(start: e.dataStart, end: e.end, duration: nil, simple: true, referenced: false)
-            case EBMLID.blockGroup:
-                var blk: EBMLElement?
-                var dur: Int64?
-                var referenced = false
-                for c in file.children(of: e) {
-                    switch c.id {
-                    case EBMLID.block: blk = c
-                    case EBMLID.blockDuration: dur = Int64(file.uint(c))
-                    case EBMLID.referenceBlock: referenced = true
-                    default: break
-                    }
-                }
-                if let b = blk {
-                    parseBlock(start: b.dataStart, end: b.end, duration: dur, simple: false, referenced: referenced)
-                }
-            default:
-                break
-            }
+            parse(e)
             if !pending.isEmpty { return pending.removeFirst() }
+        }
+    }
+
+    /// Reads the one block a cue points at (cluster offset + CueRelativePosition) without walking the
+    /// cluster, so indexed tracks can be read without touching the rest of the file. Leaves the
+    /// sequential cursor used by `next()` alone.
+    func block(cluster: Int, relativePosition: Int) -> [MKVPacket] {
+        guard let c = file.element(at: cluster, limit: file.segmentEnd), c.id == EBMLID.cluster,
+              let e = file.element(at: c.dataStart + relativePosition, limit: c.end),
+              e.id == EBMLID.simpleBlock || e.id == EBMLID.blockGroup else { return [] }
+        let (savedTime, savedPending) = (clusterTime, pending)
+        defer { (clusterTime, pending) = (savedTime, savedPending) }
+        clusterTime = 0
+        var p = c.dataStart
+        while p < e.start, let x = file.element(at: p, limit: c.end) {     // Timecode leads, maybe after a CRC-32
+            if x.id == EBMLID.clusterTimecode { clusterTime = Int64(file.uint(x)); break }
+            p = x.end
+        }
+        pending = []
+        parse(e)
+        return pending
+    }
+
+    private func parse(_ e: EBMLElement) {
+        switch e.id {
+        case EBMLID.clusterTimecode:
+            clusterTime = Int64(file.uint(e))
+        case EBMLID.simpleBlock:
+            parseBlock(start: e.dataStart, end: e.end, duration: nil, simple: true, referenced: false)
+        case EBMLID.blockGroup:
+            var blk: EBMLElement?
+            var dur: Int64?
+            var referenced = false
+            for c in file.children(of: e) {
+                switch c.id {
+                case EBMLID.block: blk = c
+                case EBMLID.blockDuration: dur = Int64(file.uint(c))
+                case EBMLID.referenceBlock: referenced = true
+                default: break
+                }
+            }
+            if let b = blk {
+                parseBlock(start: b.dataStart, end: b.end, duration: dur, simple: false, referenced: referenced)
+            }
+        default:
+            break
         }
     }
 

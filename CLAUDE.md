@@ -72,7 +72,7 @@ PGS subtitles zlib-compressed (track 3, default), SRT (track 4). Good subtitle t
 |---|---|
 | `MKVDemuxer.swift` | `MKVFile` (mmap + EBML parsing of SeekHead/Info/Tracks/Cues) and `MKVReader` (independent cursor over clusters → `MKVPacket`; lacing; zlib / header-stripping content encoding; cue-based `seek`). |
 | `PGS.swift` | `PGSParser` (PCS/PDS/ODS/END segment state machine → `PGSDisplay`) and `PGSObject.makeImage()` (RLE + BT.709 YCbCr palette → `CGImage`, decoded lazily on display). |
-| `Subtitles.swift` | `SubtitleTrack` (cue storage + binary-search `active(at:)`), `SubtitleScanner` (background pre-scan of all subtitle blocks), `SubtitleRenderer` (text/PGS → positioned `SubtitleSprite`s). |
+| `Subtitles.swift` | `SubtitleTrack` (cue storage + binary-search `active(at:)`), `SubtitleScanner` (background pre-scan of all subtitle blocks: reads indexed blocks via `CueRelativePosition`, walks clusters only for unindexed tracks), `SubtitleRenderer` (text/PGS → positioned `SubtitleSprite`s). |
 | `Playback.swift` | Format descriptions (hvcC/avcC/av1C atoms, AAC ES_Descriptor cookie), `CMSampleBuffer` builders, `PlaybackEngine` (decodes video with VideoToolbox + a PTS reorder buffer and feeds the frames to `AVSampleBufferDisplayLayer`, compressed audio to `AVSampleBufferAudioRenderer`, under one `AVSampleBufferRenderSynchronizer`). |
 | `PlayerView.swift` | `PlayerView`: video layer, subtitle host view (lifted above the bar), player actions + `handleKey`, click/double-click, control fade, 30 Hz `tick()`. |
 | `ControlBar.swift` | `ControlBar` HUD (time labels, timeline, transport, volume, subtitle menu, full screen) and `HUDButton`; `subtitleMenuItems` shared with the menu bar. |

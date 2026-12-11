@@ -12,7 +12,8 @@ A small native macOS `.mkv` player with subtitle support, written from scratch i
   keyframe, skip earlier frames).
 - **Subtitles** (`Sources/PGS.swift`, `Sources/Subtitles.swift`): Blu-ray PGS bitmap decoder
   (RLE + YCbCr palettes) and SRT/ASS/WebVTT text rendering, drawn as a layer over the video.
-  Subtitle tracks are pre-scanned in the background at startup (~1 s for a 1.6 GB file).
+  Subtitle tracks are pre-scanned in the background at startup, straight from the blocks the Cues index
+  points at when it covers them (mkvmerge files: well under 1 s), otherwise by walking every cluster.
 
 ## Build & run
 
