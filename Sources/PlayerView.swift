@@ -10,7 +10,8 @@ final class PlayerView: NSView {
     private let osdLayer = CATextLayer()
     private let controls = NSVisualEffectView()
     private let playButton = NSButton()
-    private let slider = NSSlider()
+    let timeline = TimelineView()
+    private let previewBubble = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "0:00:00 / 0:00:00")
     private let subtitleMenu = NSPopUpButton()
     private var lastSubtitleKey = ""
@@ -61,12 +62,22 @@ final class PlayerView: NSView {
         playButton.action = #selector(togglePlay)
         controls.addSubview(playButton)
 
-        slider.minValue = 0
-        slider.maxValue = max(engine.duration, 1)
-        slider.isContinuous = false
-        slider.target = self
-        slider.action = #selector(sliderMoved)
-        controls.addSubview(slider)
+        timeline.duration = max(engine.duration, 1)
+        timeline.onSeek = { [weak self] t in
+            self?.engine.seek(to: t)
+            self?.lastMouseMove = Date()
+        }
+        timeline.onPreview = { [weak self] p in self?.showPreview(p) }
+        controls.addSubview(timeline)
+
+        previewBubble.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        previewBubble.textColor = .white
+        previewBubble.alignment = .center
+        previewBubble.wantsLayer = true
+        previewBubble.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
+        previewBubble.layer?.cornerRadius = 5
+        previewBubble.isHidden = true
+        addSubview(previewBubble)
 
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         timeLabel.textColor = .white
@@ -82,7 +93,7 @@ final class PlayerView: NSView {
         controls.addSubview(subtitleMenu)
 
         // Controls must never take keyboard focus, or they would eat space/arrow keys.
-        for c in [playButton, slider, subtitleMenu] as [NSControl] { c.refusesFirstResponder = true }
+        for c in [playButton, subtitleMenu] as [NSControl] { c.refusesFirstResponder = true }
     }
 
     override func layout() {
@@ -99,7 +110,7 @@ final class PlayerView: NSView {
         let menuW = min(subtitleMenu.frame.width, 220)
         subtitleMenu.frame = NSRect(x: w - menuW - 8, y: 8, width: menuW, height: 24)
         timeLabel.frame = NSRect(x: subtitleMenu.frame.minX - 138, y: 12, width: 130, height: 16)
-        slider.frame = NSRect(x: 44, y: 10, width: max(20, timeLabel.frame.minX - 52), height: 20)
+        timeline.frame = NSRect(x: 40, y: 8, width: max(20, timeLabel.frame.minX - 46), height: 24)
         lastSubtitleKey = ""
         tick()
     }
@@ -111,7 +122,13 @@ final class PlayerView: NSView {
                                        owner: self, userInfo: nil))
     }
 
-    override func mouseMoved(with event: NSEvent) { lastMouseMove = Date() }
+    override func mouseMoved(with event: NSEvent) { revealControls() }
+
+    /// Shows the control bar and restarts its idle timer.
+    func revealControls() {
+        lastMouseMove = Date()
+        tick()
+    }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { window?.toggleFullScreen(nil) }
@@ -130,9 +147,15 @@ final class PlayerView: NSView {
         showOSD(engine.isPlaying ? "Play" : "Pause")
     }
 
-    @objc private func sliderMoved() {
-        engine.seek(to: slider.doubleValue)
-        showOSD(formatTime(slider.doubleValue))
+    /// Floating time label above the timeline while hovering or scrubbing.
+    private func showPreview(_ p: (time: Double, x: CGFloat)?) {
+        guard let p else { previewBubble.isHidden = true; return }
+        previewBubble.stringValue = formatTime(p.time)
+        let size = CGSize(width: 64, height: 18)
+        let anchor = timeline.convert(CGPoint(x: p.x, y: timeline.bounds.maxY), to: self)
+        let x = min(max(anchor.x - size.width / 2, 4), bounds.width - size.width - 4)
+        previewBubble.frame = CGRect(origin: CGPoint(x: x, y: controls.frame.maxY + 6), size: size)
+        previewBubble.isHidden = false
     }
 
     @objc private func subtitleChosen() {
@@ -238,13 +261,11 @@ final class PlayerView: NSView {
         }
         playButton.image = NSImage(systemSymbolName: engine.isPlaying ? "pause.fill" : "play.fill",
                                    accessibilityDescription: nil)
-        if slider.maxValue < engine.duration { slider.maxValue = engine.duration }
-        if NSEvent.pressedMouseButtons == 0 || !controls.frame.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) {
-            slider.doubleValue = now
-        }
-        timeLabel.stringValue = "\(formatTime(now)) / \(formatTime(engine.duration))"
+        if timeline.duration < engine.duration { timeline.duration = engine.duration }
+        timeline.position = now
+        timeLabel.stringValue = "\(formatTime(timeline.displayedValue)) / \(formatTime(engine.duration))"
 
-        let showControls = !engine.isPlaying || Date().timeIntervalSince(lastMouseMove) < 2.5
+        let showControls = !engine.isPlaying || timeline.isScrubbing || Date().timeIntervalSince(lastMouseMove) < 2.5
         if controls.isHidden == showControls {
             controls.isHidden = !showControls
             if showControls { NSCursor.unhide() } else { NSCursor.setHiddenUntilMouseMoves(true) }
