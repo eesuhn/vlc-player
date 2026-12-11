@@ -152,31 +152,63 @@ final class PlayerView: NSView {
         showOSD("\(delta > 0 ? "»" : "«") \(formatTime(t))")
     }
 
+    func jump(toFraction f: Double) {
+        let t = engine.duration * min(max(f, 0), 1)
+        engine.seek(to: t)
+        showOSD(formatTime(t))
+    }
+
+    func changeVolume(by delta: Float) {
+        engine.audioRenderer.isMuted = false
+        engine.volume += delta
+        showOSD("Volume \(Int((engine.volume * 100).rounded()))%")
+    }
+
+    @objc func toggleMute() {
+        engine.audioRenderer.isMuted.toggle()
+        showOSD(engine.audioRenderer.isMuted ? "Muted" : "Unmuted")
+    }
+
+    @objc func cycleSubtitles() {
+        let next = (selectedSubtitle ?? -1) + 1
+        selectSubtitle(next >= subtitleTracks.count ? -1 : next)
+    }
+
+    @objc func toggleFullScreen() { window?.toggleFullScreen(nil) }
+
     /// Handles a player hotkey. Called from the window-level key monitor in `AppDelegate`, so it works
     /// no matter which control has focus. Returns false for keys the player doesn't use.
     func handleKey(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .control, .option])
-        guard mods.isEmpty else { return false }       // leave ⌘Q etc. to the menu
+        let shift = event.modifierFlags.contains(.shift)
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if mods == [.command, .control] && key == "f" {        // ⌃⌘F, the standard full-screen shortcut
+            toggleFullScreen()
+            return true
+        }
+        guard mods.isEmpty else { return false }               // leave ⌘Q etc. to the menu
         switch event.keyCode {
         case 49: togglePlay()                                   // space
-        case 123: seek(by: event.modifierFlags.contains(.shift) ? -60 : -10)   // left
-        case 124: seek(by: event.modifierFlags.contains(.shift) ? 60 : 10)     // right
-        case 126: engine.volume += 0.1; showOSD("Volume \(Int(engine.volume * 100))%")   // up
-        case 125: engine.volume -= 0.1; showOSD("Volume \(Int(engine.volume * 100))%")   // down
+        case 123: seek(by: shift ? -60 : -10)                   // ←
+        case 124: seek(by: shift ? 60 : 10)                     // →
+        case 126: changeVolume(by: 0.1)                         // ↑
+        case 125: changeVolume(by: -0.1)                        // ↓
+        case 115: jump(toFraction: 0)                           // home
+        case 119: engine.seek(to: engine.duration); showOSD("End")   // end
         case 53:                                                // esc
             guard window?.styleMask.contains(.fullScreen) == true else { return false }
-            window?.toggleFullScreen(nil)
+            toggleFullScreen()
         default:
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "s":
-                let n = subtitleTracks.count
-                let next = (selectedSubtitle ?? -1) + 1
-                selectSubtitle(next >= n ? -1 : next)
-            case "f": window?.toggleFullScreen(nil)
-            case "m":
-                engine.audioRenderer.isMuted.toggle()
-                showOSD(engine.audioRenderer.isMuted ? "Muted" : "Unmuted")
+            switch key {
+            case "k": togglePlay()
+            case "j": seek(by: -10)
+            case "l": seek(by: 10)
+            case "m": toggleMute()
+            case "f": toggleFullScreen()
+            case "s", "c": cycleSubtitles()
             case "q": NSApp.terminate(nil)
+            case let d where d.count == 1 && ("0"..."9").contains(d):
+                jump(toFraction: Double(Int(d)!) / 10)
             default: return false
             }
         }
