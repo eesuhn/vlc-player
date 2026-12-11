@@ -1,0 +1,26 @@
+#!/bin/bash
+# Rejects commits that add movie/media files or anything large, even when forced past .gitignore
+# with `git add -f`. Installed by `make setup` (git config core.hooksPath .githooks).
+set -eu
+
+MAX_BYTES=$((5 * 1024 * 1024))
+MEDIA_RE='\.(mkv|mka|mks|mk3d|webm|mp4|m4v|m4a|mov|avi|wmv|flv|mpg|mpeg|m2ts|mts|vob|ogv|ogg|opus|flac|mp3|aac|ac3|eac3|dts|wav|srt|ass|ssa|sup|vtt)$'
+
+blocked=0
+# Added, copied, modified or renamed paths in the index (NUL-separated to survive odd names).
+git diff --cached --name-only --diff-filter=ACMR -z | while IFS= read -r -d '' path; do
+    if printf '%s' "$path" | grep -Eiq "$MEDIA_RE"; then
+        echo "pre-commit: refusing to commit media file: $path" >&2
+        exit 1
+    fi
+    size=$(git cat-file -s ":$path" 2>/dev/null || echo 0)
+    if [ "$size" -gt "$MAX_BYTES" ]; then
+        echo "pre-commit: refusing to commit $path ($size bytes > $MAX_BYTES)" >&2
+        exit 1
+    fi
+done || blocked=1
+
+if [ "$blocked" -ne 0 ]; then
+    echo "pre-commit: unstage it with 'git restore --staged <path>'. Media and large files stay out of git." >&2
+    exit 1
+fi

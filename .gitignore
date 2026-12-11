@@ -1,11 +1,24 @@
 # Build output (binary + Swift module cache)
 build/
 
-# Media files are test inputs, never committed
+# Media files are test inputs, never committed (also enforced by .githooks/pre-commit)
 *.mkv
 *.mka
 *.mks
+*.mk3d
 *.webm
+*.mp4
+*.m4v
+*.mov
+*.avi
+*.wmv
+*.flv
+*.mpg
+*.mpeg
+*.m2ts
+*.mts
+*.vob
+*.ogv
 /*.png
 
 # macOS
