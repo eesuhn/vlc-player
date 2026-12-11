@@ -8,12 +8,9 @@ final class PlayerView: NSView {
     private(set) var selectedSubtitle: Int?            // index into subtitleTracks
     private let subtitleLayer = CALayer()
     private let osdLayer = CATextLayer()
-    private let controls = NSVisualEffectView()
-    private let playButton = NSButton()
-    let timeline = TimelineView()
+    let controls = ControlBar()
+    var timeline: TimelineView { controls.timeline }
     private let previewBubble = NSTextField(labelWithString: "")
-    private let timeLabel = NSTextField(labelWithString: "0:00:00 / 0:00:00")
-    private let subtitleMenu = NSPopUpButton()
     private var lastSubtitleKey = ""
     private var lastMouseMove = Date()
     private var osdUntil = Date.distantPast
@@ -48,19 +45,13 @@ final class PlayerView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func setupControls() {
-        controls.material = .hudWindow
-        controls.blendingMode = .withinWindow
-        controls.state = .active
-        controls.wantsLayer = true
-        controls.layer?.cornerRadius = 10
         addSubview(controls)
-
-        playButton.bezelStyle = .regularSquare
-        playButton.isBordered = false
-        playButton.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: "Pause")
-        playButton.target = self
-        playButton.action = #selector(togglePlay)
-        controls.addSubview(playButton)
+        controls.onPlayPause = { [weak self] in self?.togglePlay() }
+        controls.onSkip = { [weak self] d in self?.seek(by: d) }
+        controls.onMute = { [weak self] in self?.toggleMute() }
+        controls.onVolume = { [weak self] v in self?.setVolume(v) }
+        controls.onSubtitle = { [weak self] i in self?.selectSubtitle(i) }
+        controls.setSubtitles(subtitleTracks.map(\.label), selected: selectedSubtitle)
 
         timeline.duration = max(engine.duration, 1)
         timeline.onSeek = { [weak self] t in
@@ -68,7 +59,6 @@ final class PlayerView: NSView {
             self?.lastMouseMove = Date()
         }
         timeline.onPreview = { [weak self] p in self?.showPreview(p) }
-        controls.addSubview(timeline)
 
         previewBubble.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         previewBubble.textColor = .white
@@ -78,22 +68,6 @@ final class PlayerView: NSView {
         previewBubble.layer?.cornerRadius = 5
         previewBubble.isHidden = true
         addSubview(previewBubble)
-
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        timeLabel.textColor = .white
-        timeLabel.alignment = .right
-        controls.addSubview(timeLabel)
-
-        subtitleMenu.target = self
-        subtitleMenu.action = #selector(subtitleChosen)
-        subtitleMenu.addItem(withTitle: "Subtitles: Off")
-        for t in subtitleTracks { subtitleMenu.addItem(withTitle: t.label) }
-        subtitleMenu.selectItem(at: (selectedSubtitle ?? -1) + 1)
-        subtitleMenu.controlSize = .small
-        controls.addSubview(subtitleMenu)
-
-        // Controls must never take keyboard focus, or they would eat space/arrow keys.
-        for c in [playButton, subtitleMenu] as [NSControl] { c.refusesFirstResponder = true }
     }
 
     override func layout() {
@@ -103,14 +77,8 @@ final class PlayerView: NSView {
         engine.videoLayer.frame = bounds
         subtitleLayer.frame = bounds
         CATransaction.commit()
-        let w = min(bounds.width - 24, 900)
-        controls.frame = NSRect(x: (bounds.width - w) / 2, y: 12, width: w, height: 40)
-        playButton.frame = NSRect(x: 8, y: 6, width: 28, height: 28)
-        subtitleMenu.sizeToFit()
-        let menuW = min(subtitleMenu.frame.width, 220)
-        subtitleMenu.frame = NSRect(x: w - menuW - 8, y: 8, width: menuW, height: 24)
-        timeLabel.frame = NSRect(x: subtitleMenu.frame.minX - 138, y: 12, width: 130, height: 16)
-        timeline.frame = NSRect(x: 40, y: 8, width: max(20, timeLabel.frame.minX - 46), height: 24)
+        let w = min(bounds.width - 32, 760)
+        controls.frame = NSRect(x: (bounds.width - w) / 2, y: 16, width: w, height: ControlBar.height)
         lastSubtitleKey = ""
         tick()
     }
@@ -158,13 +126,9 @@ final class PlayerView: NSView {
         previewBubble.isHidden = false
     }
 
-    @objc private func subtitleChosen() {
-        selectSubtitle(subtitleMenu.indexOfSelectedItem - 1)
-    }
-
     func selectSubtitle(_ i: Int) {
         selectedSubtitle = (i >= 0 && i < subtitleTracks.count) ? i : nil
-        subtitleMenu.selectItem(at: (selectedSubtitle ?? -1) + 1)
+        controls.setSelectedSubtitle(selectedSubtitle)
         showOSD(selectedSubtitle.map { "Subtitles: " + subtitleTracks[$0].label } ?? "Subtitles: Off")
         lastSubtitleKey = ""
     }
@@ -185,6 +149,11 @@ final class PlayerView: NSView {
         engine.audioRenderer.isMuted = false
         engine.volume += delta
         showOSD("Volume \(Int((engine.volume * 100).rounded()))%")
+    }
+
+    func setVolume(_ v: Float) {
+        engine.audioRenderer.isMuted = false
+        engine.volume = v
     }
 
     @objc func toggleMute() {
@@ -259,11 +228,8 @@ final class PlayerView: NSView {
         if engine.isPlaying && engine.reachedEnd {
             engine.setPlaying(false)
         }
-        playButton.image = NSImage(systemSymbolName: engine.isPlaying ? "pause.fill" : "play.fill",
-                                   accessibilityDescription: nil)
-        if timeline.duration < engine.duration { timeline.duration = engine.duration }
-        timeline.position = now
-        timeLabel.stringValue = "\(formatTime(timeline.displayedValue)) / \(formatTime(engine.duration))"
+        controls.update(time: now, duration: engine.duration, playing: engine.isPlaying,
+                        volume: engine.volume, muted: engine.audioRenderer.isMuted)
 
         let showControls = !engine.isPlaying || timeline.isScrubbing || Date().timeIntervalSince(lastMouseMove) < 2.5
         if controls.isHidden == showControls {
