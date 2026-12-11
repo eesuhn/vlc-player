@@ -132,13 +132,13 @@ func makeVideoSample(_ p: MKVPacket, format: CMFormatDescription, frameDuration:
     return sample
 }
 
-private func makeAudioSample(_ p: MKVPacket, format: CMAudioFormatDescription) -> CMSampleBuffer? {
+private func makeAudioSample(_ p: MKVPacket, format: CMAudioFormatDescription, pts: CMTime) -> CMSampleBuffer? {
     guard !p.data.isEmpty, let block = makeBlockBuffer(p.data) else { return nil }
     var desc = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: UInt32(p.data.count))
     var sb: CMSampleBuffer?
     let st = CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: kCFAllocatorDefault, dataBuffer: block,
                                                                   formatDescription: format, sampleCount: 1,
-                                                                  presentationTimeStamp: cmTime(p.pts),
+                                                                  presentationTimeStamp: pts,
                                                                   packetDescriptions: &desc, sampleBufferOut: &sb)
     return st == noErr ? sb : nil
 }
@@ -166,6 +166,10 @@ final class PlaybackEngine {
     private var eof = false
     private var needKeyframe = true
     private var hideBefore: Int64 = 0
+    private let audioRate: Int64
+    private let audioFramesPerPacket: Int64
+    /// PTS of the next audio packet in samples; nil until the first packet after a start or seek.
+    private var audioNextSample: Int64?
     private(set) var lastPts: Int64 = 0
     private(set) var isPlaying = false
     /// Target of the newest seek until `queue` has carried it out (main thread only). Reported as the
@@ -186,6 +190,9 @@ final class PlaybackEngine {
         audioTrack = audios.first { $0.isDefault } ?? audios.first
         videoFormat = videoTrack.flatMap(makeVideoFormat)
         audioFormat = audioTrack.flatMap(makeAudioFormat)
+        let asbd = audioFormat.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee }
+        audioRate = Int64(asbd?.mSampleRate ?? 0)
+        audioFramesPerPacket = Int64(asbd?.mFramesPerPacket ?? 0)
         reader = MKVReader(file: file, tracks: Set([videoTrack?.number, audioTrack?.number].compactMap { $0 }))
 
         videoLayer.videoGravity = .resizeAspect
@@ -233,6 +240,7 @@ final class PlaybackEngine {
             audioRenderer.flush()
             videoPending.removeAll(); videoHead = 0
             audioPending.removeAll(); audioHead = 0
+            audioNextSample = nil
             eof = false
             needKeyframe = true
             hideBefore = target
@@ -272,10 +280,29 @@ final class PlaybackEngine {
         if let fmt = audioFormat {
             while audioRenderer.isReadyForMoreMediaData, let p = nextPacket(video: false) {
                 // drop audio that precedes the seek target
-                if p.pts + (audioTrack?.defaultDuration ?? 0) < hideBefore { continue }
-                if let sb = makeAudioSample(p, format: fmt) { audioRenderer.enqueue(sb) }
+                if p.pts + audioFrameDuration < hideBefore { continue }
+                if let sb = makeAudioSample(p, format: fmt, pts: audioTime(of: p)) { audioRenderer.enqueue(sb) }
             }
         }
+    }
+
+    // MARK: Audio timing
+
+    private var audioFrameDuration: Int64 {
+        audioRate > 0 ? audioFramesPerPacket * 1_000_000_000 / audioRate : 0
+    }
+
+    /// Matroska rounds timestamps to its TimecodeScale (usually 1 ms) but an AAC frame lasts 21.33 ms, so
+    /// unlaced audio has sub-millisecond gaps and overlaps between packets. The renderer honours them
+    /// exactly (inserting silence or trimming), which crackles. So count samples from the first packet and
+    /// only resync to the container on a real discontinuity, i.e. when it's off by more than half a frame.
+    private func audioTime(of p: MKVPacket) -> CMTime {
+        guard audioRate > 0, audioFramesPerPacket > 0 else { return cmTime(p.pts) }
+        let container = (p.pts * audioRate + 500_000_000) / 1_000_000_000
+        var sample = audioNextSample ?? container
+        if abs(sample - container) > audioFramesPerPacket / 2 { sample = container }
+        audioNextSample = sample + audioFramesPerPacket
+        return CMTime(value: sample, timescale: CMTimeScale(audioRate))
     }
 
     /// Next packet for one stream; packets for the other stream are queued (bounded) along the way.

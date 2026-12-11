@@ -85,6 +85,9 @@ Conventions and invariants:
 
 - **Timestamps are `Int64` nanoseconds** everywhere internally (`cmTime(_:)` converts, timescale 1e9).
   Matroska block times are PTS; video samples are enqueued in decode order with an invalid DTS.
+- **Audio PTS are counted in samples** from the first packet after a start/seek, not taken from the
+  container: Matroska rounds block times to the TimecodeScale (often 1 ms, vs 21.33 ms AAC frames) and the
+  audio renderer turns every sub-ms gap/overlap into a click. Resync only when off by > half a frame.
 - **Threading:** all demuxing/enqueueing in `PlaybackEngine` happens on its private serial `queue`;
   both renderers' `requestMediaDataWhenReady` callbacks call `feedAll()`, which feeds *both* streams so
   neither stalls on the other's backlog (capped at 1500 packets). After `start()`, the synchronizer's rate
