@@ -48,6 +48,9 @@ ARCH      := $(shell uname -m)
 # The module cache lives in build/: the default one under /var/folders is not always writable.
 SWIFTFLAGS := -O -swift-version 5 -target $(ARCH)-apple-macos$(MACOS_MIN) -module-cache-path $(BUILD_DIR)/ModuleCache
 PLAYER_ARGS := $(if $(SUB),--sub $(SUB))
+# Quiet by default: a rebuild prints one line, compiler diagnostics always show. V=1 echoes every command.
+V ?= 0
+Q := $(if $(filter 1,$(V)),,@)
 
 .DEFAULT_GOAL := help
 .PHONY: help deps setup hooks build run info snapshot test clean check-file
@@ -77,20 +80,20 @@ hooks: ## Install the repo's git hooks (blocks committing media files)
 		echo "warning: not a git checkout, skipping hook installation"; \
 	fi
 
-build: $(DEPS_STAMP) $(APP) ## Compile build/mkvplayer and bundle build/MKVPlayer.app (incremental)
+build: $(DEPS_STAMP) $(APP) ## Compile build/mkvplayer and bundle build/MKVPlayer.app (incremental; V=1 for commands)
+	@:
 
 $(BIN): $(SOURCES) Makefile
-	@mkdir -p $(BUILD_DIR)
-	@echo "Compiling $(words $(SOURCES)) Swift files → $@"
-	@$(SWIFTC) $(SWIFTFLAGS) -o $@ $(SOURCES)
+	$(Q)mkdir -p $(BUILD_DIR)
+	@echo "Building mkvplayer…"
+	$(Q)$(SWIFTC) $(SWIFTFLAGS) -o $@ $(SOURCES)
 
 # A real .app bundle: LaunchServices gives it focus, a Dock icon and its own menu bar name.
 $(APP): $(BIN) Resources/Info.plist
-	@echo "Bundling → $@"
-	@rm -rf "$@" && mkdir -p "$@/Contents/MacOS"
-	@cp Resources/Info.plist "$@/Contents/Info.plist"
-	@cp $(BIN) "$@/Contents/MacOS/mkvplayer"
-	@codesign --force --sign - "$@" >/dev/null 2>&1
+	$(Q)rm -rf "$@" && mkdir -p "$@/Contents/MacOS"
+	$(Q)cp Resources/Info.plist "$@/Contents/Info.plist"
+	$(Q)cp $(BIN) "$@/Contents/MacOS/mkvplayer"
+	$(Q)codesign --force --sign - "$@" >/dev/null 2>&1 || { echo "error: codesign failed for $@" >&2; exit 1; }
 
 check-file:
 	@if [ -z "$(FILE)" ]; then \
@@ -111,11 +114,11 @@ info: check-file build ## Print the tracks: make info movie.mkv
 	@$(BIN) "$(FILE)" --info
 
 snapshot: check-file build ## Frame at AT seconds + subtitles → build/snapshot.png: make snapshot movie.mkv AT=120
-	$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/snapshot.png $(PLAYER_ARGS)
+	$(Q)$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/snapshot.png $(PLAYER_ARGS)
 
 test: check-file build ## Self-test on a movie: snapshot, then live playback/seek/input checks
-	$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/test-snapshot.png $(PLAYER_ARGS)
-	$(BIN) "$(FILE)" --autotest $(BUILD_DIR)/test-autotest.png $(PLAYER_ARGS)
+	$(Q)$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/test-snapshot.png $(PLAYER_ARGS)
+	$(Q)$(BIN) "$(FILE)" --autotest $(BUILD_DIR)/test-autotest.png $(PLAYER_ARGS)
 
 clean: ## Remove build output
-	rm -rf $(BUILD_DIR)
+	$(Q)rm -rf $(BUILD_DIR)

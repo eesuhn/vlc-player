@@ -29,7 +29,9 @@ make info movie.mkv                          # list tracks / cue count
   need `if #available`.
 - The toolchain check runs once and is cached in `build/.deps-ok`; `make deps`/`make setup` force a
   re-check, editing `scripts/check-deps.sh` or `make clean` invalidates it. The hook step is silent
-  unless it installs something. Keep routine targets (`run`, `build`, …) quiet.
+  unless it installs something. Keep routine targets (`run`, `build`, …) quiet: prefix recipe lines with
+  `$(Q)` (not `@`) so `make … V=1` can echo them; a rebuild prints only `Building mkvplayer…` plus
+  compiler diagnostics, and an up-to-date build prints nothing.
 - `make build` compiles every file in `Sources/` with `-module-cache-path build/ModuleCache`; the
   default module cache under `/var/folders` is not writable from the Claude Code sandbox.
 - GNU Make on macOS is 3.81: no `.ONESHELL`, `!=`, or other 3.82+ features in the Makefile.
