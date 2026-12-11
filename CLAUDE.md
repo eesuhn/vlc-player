@@ -27,6 +27,9 @@ make info movie.mkv                          # list tracks / cue count
   version as the minimum OS and LaunchServices refuses the app (`-10825`). Keep `MACOS_MIN`,
   `LSMinimumSystemVersion` in `Resources/Info.plist` and `scripts/check-deps.sh` in sync; newer APIs
   need `if #available`.
+- The toolchain check runs once and is cached in `build/.deps-ok`; `make deps`/`make setup` force a
+  re-check, editing `scripts/check-deps.sh` or `make clean` invalidates it. The hook step is silent
+  unless it installs something. Keep routine targets (`run`, `build`, …) quiet.
 - `make build` compiles every file in `Sources/` with `-module-cache-path build/ModuleCache`; the
   default module cache under `/var/folders` is not writable from the Claude Code sandbox.
 - GNU Make on macOS is 3.81: no `.ONESHELL`, `!=`, or other 3.82+ features in the Makefile.

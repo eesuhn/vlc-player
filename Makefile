@@ -37,6 +37,9 @@ BUILD_DIR := build
 BIN       := $(BUILD_DIR)/mkvplayer
 APP       := $(BUILD_DIR)/MKVPlayer.app
 RUN_LOG   := $(BUILD_DIR)/mkvplayer.log
+# Touched after a successful toolchain check, so routine builds skip it. `make deps` forces a re-check;
+# editing the check script or `make clean` invalidates it.
+DEPS_STAMP := $(BUILD_DIR)/.deps-ok
 SOURCES   := $(wildcard Sources/*.swift)
 # Keep in sync with LSMinimumSystemVersion (Resources/Info.plist) and scripts/check-deps.sh. Without an
 # explicit target swiftc stamps the host SDK's version, and LaunchServices refuses to open the app.
@@ -54,8 +57,13 @@ help: ## Show this help
 	@echo
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
 
-deps: ## Check that the macOS toolchain is installed
+deps: ## Check that the macOS toolchain is installed (always re-checks)
 	@SWIFTC="$(SWIFTC)" sh scripts/check-deps.sh
+	@mkdir -p $(BUILD_DIR) && touch $(DEPS_STAMP)
+
+$(DEPS_STAMP): scripts/check-deps.sh
+	@SWIFTC="$(SWIFTC)" sh scripts/check-deps.sh
+	@mkdir -p $(BUILD_DIR) && touch $@
 
 setup: deps hooks ## Check dependencies and configure the git repo
 
@@ -63,15 +71,13 @@ hooks: ## Install the repo's git hooks (blocks committing media files)
 	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
 		if [ "$$(git config --get core.hooksPath)" != ".githooks" ]; then \
 			git config core.hooksPath .githooks && echo "Installed git hooks from .githooks/"; \
-		else \
-			echo "Git hooks already installed"; \
 		fi; \
 		chmod +x .githooks/*; \
 	else \
 		echo "warning: not a git checkout, skipping hook installation"; \
 	fi
 
-build: deps $(APP) ## Compile build/mkvplayer and bundle build/MKVPlayer.app (incremental)
+build: $(DEPS_STAMP) $(APP) ## Compile build/mkvplayer and bundle build/MKVPlayer.app (incremental)
 
 $(BIN): $(SOURCES) Makefile
 	@mkdir -p $(BUILD_DIR)
@@ -96,7 +102,7 @@ check-file:
 		exit 1; \
 	fi
 
-run: check-file setup build ## Play a movie: make run movie.mkv [SUB=N]; logs go to build/mkvplayer.log
+run: check-file $(DEPS_STAMP) hooks build ## Play a movie: make run movie.mkv [SUB=N]; logs go to build/mkvplayer.log
 	@echo "Playing $(FILE) (log: $(RUN_LOG))"
 	@open -W -n "$(APP)" --stdout "$(CURDIR)/$(RUN_LOG)" --stderr "$(CURDIR)/$(RUN_LOG)" \
 		--args "$$(cd "$$(dirname "$(FILE)")" && pwd)/$$(basename "$(FILE)")" $(PLAYER_ARGS)
