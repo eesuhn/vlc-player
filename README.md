@@ -15,16 +15,28 @@ A small native macOS `.mkv` player with subtitle support, written from scratch i
 
 ## Build & run
 
+Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
+
 ```sh
-./build.sh
-./build/mkvplayer shin-godzilla.mkv            # default subtitle track (PGS here)
-./build/mkvplayer shin-godzilla.mkv --sub 4    # start with the SRT track; --sub 0 = off
-./build/mkvplayer shin-godzilla.mkv --info     # list tracks
+make run                                  # checks deps, installs git hooks, builds, plays shin-godzilla.mkv
+make run FILE=/path/to/movie.mkv SUB=4    # another file / subtitle track (SUB=0 = off)
+make info                                 # list tracks
+make help                                 # all targets
 ```
 
 Keys: `space` play/pause · `←/→` ±10 s (`shift` ±60 s) · `↑/↓` volume · `m` mute ·
 `s` cycle subtitles · `f` / double-click fullscreen · `q` quit. The bottom bar (shown on mouse move)
 has a seek slider and a subtitle track menu.
 
-Testing helpers: `--snapshot SEC out.png` decodes one frame and burns in subtitles;
-`--autotest out.png` plays, seeks, checks the A/V clock and saves the displayed frame.
+## Testing
+
+```sh
+make test               # decode + subtitle snapshot, then live play/seek check → must print AUTOTEST PASSED
+make snapshot AT=120    # build/snapshot.png: frame at 2:00 with subtitles burned in
+```
+
+## Repository rules
+
+Movie files are test inputs and are never committed: they are gitignored, and the pre-commit hook in
+`.githooks/` (installed by `make setup` / `make run`) rejects media files and anything over 5 MB,
+even when added with `git add -f`.

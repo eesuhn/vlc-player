@@ -7,35 +7,40 @@ Decoding itself is delegated to the OS (VideoToolbox / AudioToolbox via AVFounda
 
 ## Build & run
 
+The `Makefile` is the single entry point (`make help` lists targets):
+
 ```sh
-./build.sh                                   # -> build/mkvplayer (swiftc -O, Swift 5 mode)
-./build/mkvplayer shin-godzilla.mkv          # GUI player
-./build/mkvplayer FILE --info                # list tracks / cue count
-./build/mkvplayer FILE --sub N               # start on subtitle track N (MKV track number), 0 = off
+make setup                                   # check toolchain (scripts/check-deps.sh) + install git hooks
+make build                                   # -> build/mkvplayer (swiftc -O, Swift 5 mode), incremental
+make run [FILE=movie.mkv] [SUB=N]            # setup + build + play; SUB = MKV track number, 0 = off
+make info [FILE=...]                         # list tracks / cue count
 ```
 
-- `build.sh` compiles every file in `Sources/` with `-module-cache-path build/ModuleCache`; the default
-  module cache under `/var/folders` is not writable from the Claude Code sandbox.
+- The binary can also be invoked directly: `build/mkvplayer FILE [--sub N|--info|--snapshot|--autotest]`.
+- `make build` compiles every file in `Sources/` with `-module-cache-path build/ModuleCache`; the
+  default module cache under `/var/folders` is not writable from the Claude Code sandbox.
+- GNU Make on macOS is 3.81: no `.ONESHELL`, `!=`, or other 3.82+ features in the Makefile.
 - Treat deprecation warnings (e.g. `AVSampleBufferDisplayLayer.enqueue/status`) as a signal to use
   `videoLayer.sampleBufferRenderer` instead. Builds must have zero errors; check with
-  `./build.sh 2>&1 | grep error:`.
+  `make build 2>&1 | grep error:`.
 
 ## Verifying changes
 
 There is no unit-test target; verify with the built-in self-test modes against a real file:
 
 ```sh
-./build/mkvplayer shin-godzilla.mkv --snapshot 39 out.png          # decode 1 frame + burn in subs
-./build/mkvplayer shin-godzilla.mkv --snapshot 39 out.png --sub 4  # same, SRT track
-./build/mkvplayer shin-godzilla.mkv --autotest out.png             # GUI: play 3s, seek to 20:00, check clock, save displayed frame
+make test                 # --snapshot at 0:39 + --autotest (play 3s, seek to 20:00, check clock, grab displayed frame)
+make test SUB=4           # same with the SRT track
+make snapshot AT=1203     # build/snapshot.png at an arbitrary time
 ```
 
-`--autotest` must print `AUTOTEST PASSED`. Open the PNGs to check the picture and subtitle placement.
+`make test` must end with `AUTOTEST PASSED`. Open `build/test-*.png` to check the picture and
+subtitle placement.
 
 **Sandbox gotcha:** inside the Claude Code sandbox, VideoToolbox fails with `-12911`
 (`kVTVideoDecoderMalfunctionErr`) because hardware-decoder access is blocked, and the GUI cannot
-open windows. Run `--snapshot`, `--autotest` and the player with the sandbox disabled; `--info` and
-`./build.sh` work inside it.
+open windows. Run `make test`, `make snapshot` and `make run` with the sandbox disabled; `make build` and
+`make info` work inside it. Git writes to `.git/` also need the sandbox disabled.
 
 Test file: `shin-godzilla.mkv` (gitignored) — HEVC Main10 1920x804, AAC-LC stereo (track 2),
 PGS subtitles zlib-compressed (track 3, default), SRT (track 4). Good subtitle timestamps: 0:27
@@ -77,4 +82,6 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/):
 `<type>(<scope>): <imperative summary>` — types `feat`, `fix`, `perf`, `refactor`, `docs`, `test`,
 `build`, `chore`; scopes match the areas above: `demux`, `pgs`, `subtitles`, `playback`, `ui`, `cli`.
 Keep the summary ≤ 72 chars, explain *why* in the body when it isn't obvious, one logical change per
-commit. Never commit media files or `build/`.
+commit. Never commit media files or `build/`: they are gitignored and `.githooks/pre-commit`
+(installed via `core.hooksPath` by `make setup`) rejects media extensions and files > 5 MB.
+Never bypass it with `--no-verify`.
