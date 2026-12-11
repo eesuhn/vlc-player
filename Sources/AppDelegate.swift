@@ -133,14 +133,8 @@ extension AppDelegate: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === subtitlesMenu else { return }
         menu.removeAllItems()
-        let current = playerView?.selectedSubtitle ?? -1
-        for (i, title) in [(-1, "Off")] + subtitleTracks.enumerated().map({ ($0.offset, $0.element.label) }) {
-            let item = NSMenuItem(title: title, action: #selector(menuSelectSubtitle(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = i
-            item.state = i == current ? .on : .off
-            menu.addItem(item)
-        }
+        ControlBar.subtitleMenuItems(labels: subtitleTracks.map(\.label), selected: playerView?.selectedSubtitle,
+                                     target: self, action: #selector(menuSelectSubtitle(_:))).forEach(menu.addItem)
         menu.addItem(.separator())
         let cycle = NSMenuItem(title: "Next Subtitle Track", action: #selector(menuCycleSubtitles), keyEquivalent: "s")
         cycle.keyEquivalentModifierMask = []

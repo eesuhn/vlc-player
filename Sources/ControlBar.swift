@@ -60,7 +60,9 @@ final class ControlBar: NSVisualEffectView {
     private let forwardButton = HUDButton(symbol: "goforward.10", size: 17, label: "Forward 10 seconds")
     private let volumeButton = HUDButton(symbol: "speaker.wave.2.fill", size: 14, label: "Mute")
     private let volumeSlider = HUDSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
-    private let subtitleMenu = NSPopUpButton()
+    private let subtitleButton = HUDButton(symbol: "captions.bubble", size: 16, label: "Subtitles")
+    private var subtitleLabels = [String]()
+    private var selectedSubtitle: Int?
     private var showRemaining = true
 
     override init(frame: NSRect) {
@@ -76,7 +78,7 @@ final class ControlBar: NSVisualEffectView {
         layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
 
         for v in [elapsedLabel, remainingLabel, timeline, backButton, playButton, forwardButton,
-                  volumeButton, volumeSlider, subtitleMenu] as [NSView] { addSubview(v) }
+                  volumeButton, volumeSlider, subtitleButton] as [NSView] { addSubview(v) }
 
         backButton.target = self; backButton.action = #selector(back)
         playButton.target = self; playButton.action = #selector(playPause)
@@ -91,11 +93,9 @@ final class ControlBar: NSVisualEffectView {
         volumeSlider.action = #selector(volumeChanged)
         volumeSlider.setAccessibilityLabel("Volume")
 
-        subtitleMenu.controlSize = .small
-        subtitleMenu.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        subtitleMenu.refusesFirstResponder = true
-        subtitleMenu.target = self
-        subtitleMenu.action = #selector(subtitleChosen)
+        subtitleButton.target = self
+        subtitleButton.action = #selector(showSubtitleMenu)
+        subtitleButton.toolTip = "Subtitles (S)"
 
         remainingLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(toggleRemaining)))
         remainingLabel.toolTip = "Click to switch between remaining and total time"
@@ -128,13 +128,11 @@ final class ControlBar: NSVisualEffectView {
         playButton.frame = NSRect(x: backButton.frame.maxX + 4, y: rowY - 1, width: 38, height: 36)
         forwardButton.frame = NSRect(x: playButton.frame.maxX + 4, y: rowY, width: 34, height: 34)
 
-        subtitleMenu.sizeToFit()
-        let menuW = min(subtitleMenu.frame.width, max(w * 0.3, 120))
-        subtitleMenu.frame = NSRect(x: w - pad - menuW, y: rowY + 6, width: menuW, height: 22)
-        let showSlider = w >= 520
+        subtitleButton.frame = NSRect(x: w - pad - 30, y: rowY + 2, width: 32, height: 30)
+        let showSlider = w >= 420
         volumeSlider.isHidden = !showSlider
-        volumeSlider.frame = NSRect(x: subtitleMenu.frame.minX - 16 - 80, y: rowY + 8, width: 80, height: 18)
-        let volX = showSlider ? volumeSlider.frame.minX - 30 : subtitleMenu.frame.minX - 40
+        volumeSlider.frame = NSRect(x: subtitleButton.frame.minX - 18 - 80, y: rowY + 8, width: 80, height: 18)
+        let volX = showSlider ? volumeSlider.frame.minX - 30 : subtitleButton.frame.minX - 40
         volumeButton.frame = NSRect(x: volX, y: rowY + 3, width: 28, height: 28)
     }
 
@@ -165,17 +163,40 @@ final class ControlBar: NSVisualEffectView {
         }
     }
 
+    /// Menu items for choosing a subtitle track ("Off" + tracks), checkmark on the current one.
+    /// Each item's tag is the track index, -1 for off. Shared with the menu bar's Subtitles menu.
+    static func subtitleMenuItems(labels: [String], selected: Int?, target: AnyObject, action: Selector) -> [NSMenuItem] {
+        let current = selected ?? -1
+        return ([(-1, "Off")] + labels.enumerated().map { ($0.offset, $0.element) }).map { i, title in
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = target
+            item.tag = i
+            item.state = i == current ? .on : .off
+            return item
+        }
+    }
+
     func setSubtitles(_ labels: [String], selected: Int?) {
-        subtitleMenu.removeAllItems()
-        subtitleMenu.addItem(withTitle: "Subtitles Off")
-        labels.forEach { subtitleMenu.addItem(withTitle: $0) }
-        subtitleMenu.selectItem(at: (selected ?? -1) + 1)
-        needsLayout = true
+        subtitleLabels = labels
+        subtitleButton.isEnabled = !labels.isEmpty
+        setSelectedSubtitle(selected)
     }
 
     func setSelectedSubtitle(_ selected: Int?) {
-        subtitleMenu.selectItem(at: (selected ?? -1) + 1)
-        needsLayout = true
+        selectedSubtitle = selected
+        subtitleButton.setSymbol(selected == nil ? "captions.bubble" : "captions.bubble.fill",
+                                 label: selected == nil ? "Subtitles off" : "Subtitles on")
+    }
+
+    @objc private func showSubtitleMenu() {
+        let menu = NSMenu()
+        menu.appearance = NSAppearance(named: .darkAqua)
+        let header = NSMenuItem(title: "Subtitles", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        ControlBar.subtitleMenuItems(labels: subtitleLabels, selected: selectedSubtitle,
+                                     target: self, action: #selector(subtitleChosen(_:))).forEach(menu.addItem)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: subtitleButton.bounds.height + 6), in: subtitleButton)
     }
 
     // MARK: Actions
@@ -185,6 +206,6 @@ final class ControlBar: NSVisualEffectView {
     @objc private func playPause() { onPlayPause() }
     @objc private func mute() { onMute() }
     @objc private func volumeChanged() { onVolume(volumeSlider.floatValue) }
-    @objc private func subtitleChosen() { onSubtitle(subtitleMenu.indexOfSelectedItem - 1) }
+    @objc private func subtitleChosen(_ sender: NSMenuItem) { onSubtitle(sender.tag) }
     @objc private func toggleRemaining() { showRemaining.toggle() }
 }
