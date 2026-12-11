@@ -10,9 +10,15 @@ SWIFTC    ?= swiftc
 
 BUILD_DIR := build
 BIN       := $(BUILD_DIR)/mkvplayer
+APP       := $(BUILD_DIR)/MKVPlayer.app
+RUN_LOG   := $(BUILD_DIR)/mkvplayer.log
 SOURCES   := $(wildcard Sources/*.swift)
+# Keep in sync with LSMinimumSystemVersion (Resources/Info.plist) and scripts/check-deps.sh. Without an
+# explicit target swiftc stamps the host SDK's version, and LaunchServices refuses to open the app.
+MACOS_MIN := 14.0
+ARCH      := $(shell uname -m)
 # The module cache lives in build/: the default one under /var/folders is not always writable.
-SWIFTFLAGS := -O -swift-version 5 -module-cache-path $(BUILD_DIR)/ModuleCache
+SWIFTFLAGS := -O -swift-version 5 -target $(ARCH)-apple-macos$(MACOS_MIN) -module-cache-path $(BUILD_DIR)/ModuleCache
 PLAYER_ARGS := $(if $(SUB),--sub $(SUB))
 
 .DEFAULT_GOAL := help
@@ -40,12 +46,20 @@ hooks: ## Install the repo's git hooks (blocks committing media files)
 		echo "warning: not a git checkout, skipping hook installation"; \
 	fi
 
-build: deps $(BIN) ## Compile build/mkvplayer (incremental)
+build: deps $(APP) ## Compile build/mkvplayer and bundle build/MKVPlayer.app (incremental)
 
 $(BIN): $(SOURCES) Makefile
 	@mkdir -p $(BUILD_DIR)
 	@echo "Compiling $(words $(SOURCES)) Swift files → $@"
 	@$(SWIFTC) $(SWIFTFLAGS) -o $@ $(SOURCES)
+
+# A real .app bundle: LaunchServices gives it focus, a Dock icon and its own menu bar name.
+$(APP): $(BIN) Resources/Info.plist
+	@echo "Bundling → $@"
+	@rm -rf "$@" && mkdir -p "$@/Contents/MacOS"
+	@cp Resources/Info.plist "$@/Contents/Info.plist"
+	@cp $(BIN) "$@/Contents/MacOS/mkvplayer"
+	@codesign --force --sign - "$@" >/dev/null 2>&1
 
 check-file:
 	@if [ ! -f "$(FILE)" ]; then \
@@ -53,8 +67,10 @@ check-file:
 		exit 1; \
 	fi
 
-run: setup build check-file ## Play FILE (optionally SUB=<track number>)
-	$(BIN) "$(FILE)" $(PLAYER_ARGS)
+run: setup build check-file ## Play FILE (optionally SUB=<track number>); logs go to build/mkvplayer.log
+	@echo "Playing $(FILE) (log: $(RUN_LOG))"
+	@open -W -n "$(APP)" --stdout "$(CURDIR)/$(RUN_LOG)" --stderr "$(CURDIR)/$(RUN_LOG)" \
+		--args "$$(cd "$$(dirname "$(FILE)")" && pwd)/$$(basename "$(FILE)")" $(PLAYER_ARGS)
 
 info: build check-file ## Print the tracks of FILE
 	@$(BIN) "$(FILE)" --info

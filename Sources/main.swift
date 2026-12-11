@@ -187,6 +187,11 @@ if let auto = option("--autotest") {
             checks.append(String(format: "after seek clock at %.2fs", ct))
             if ct < 1201 || ct > 1206 { failed = true }
             if e.videoRenderer.status == .failed || e.audioRenderer.status == .failed { failed = true }
+            guard #available(macOS 14.4, *) else {
+                checks.forEach { log("check: " + $0) }
+                log(failed ? "AUTOTEST FAILED" : "AUTOTEST PASSED (frame capture needs macOS 14.4)")
+                exit(failed ? 1 : 0)
+            }
             if let pb = e.videoRenderer.displayedPixelBuffer(), let img = cgImage(from: pb) {
                 let sub = d.playerView.selectedSubtitle.map { d.subtitleTracks[$0] }
                 let ns = Int64(ct * 1e9)
