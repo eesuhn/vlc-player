@@ -10,7 +10,7 @@ usage: mkvplayer <file.mkv> [options]
   --sub N                    start with subtitle track N (MKV track number), 0 = off
   --info                     print the tracks and exit
   --snapshot SEC OUT.png     decode the frame at SEC seconds, burn in subtitles, save PNG, exit
-  --autotest OUT.png         play, seek, verify A/V clocks, save the displayed frame, quit
+  --autotest OUT.png         play, seek, drive hotkeys/timeline/full screen, save frame + UI, quit
 
 keys: space play/pause · ←/→ ±10s (shift ±60s) · ↑/↓ volume · m mute · s cycle subtitles · f fullscreen · q quit
 """
@@ -82,6 +82,29 @@ func savePNG(_ img: CGImage, to out: String) -> Bool {
                                                      UTType.png.identifier as CFString, 1, nil) else { return false }
     CGImageDestinationAddImage(dest, img, nil)
     return CGImageDestinationFinalize(dest)
+}
+
+/// Saves what the window shows: the view hierarchy (controls, subtitles) over the displayed video frame,
+/// which `cacheDisplay` cannot capture from the sample-buffer layer itself.
+@available(macOS 14.4, *)
+func captureWindow(_ v: PlayerView, engine e: PlaybackEngine, to out: String) -> Bool {
+    guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return false }
+    v.layer?.backgroundColor = .clear
+    e.videoLayer.backgroundColor = .clear
+    v.cacheDisplay(in: v.bounds, to: rep)
+    v.layer?.backgroundColor = .black
+    e.videoLayer.backgroundColor = .black
+    guard let ui = rep.cgImage, let pb = e.videoRenderer.displayedPixelBuffer(), let frame = cgImage(from: pb),
+          let ctx = CGContext(data: nil, width: ui.width, height: ui.height, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+    let all = CGRect(x: 0, y: 0, width: ui.width, height: ui.height)
+    let s = CGFloat(ui.width) / v.bounds.width, vr = v.videoRect
+    ctx.setFillColor(.black)
+    ctx.fill(all)
+    ctx.draw(frame, in: CGRect(x: vr.minX * s, y: vr.minY * s, width: vr.width * s, height: vr.height * s))
+    ctx.draw(ui, in: all)
+    return ctx.makeImage().map { savePNG($0, to: out) } ?? false
 }
 
 func defaultSubtitleIndex() -> Int? {
@@ -158,55 +181,104 @@ app.delegate = delegate
 
 if let auto = option("--autotest") {
     let out = auto[0]
+    let uiOut = (out as NSString).deletingPathExtension + "-ui.png"
     delegate.onLaunch = { d in
         if let r = requestedSub { d.playerView.selectSubtitle(r ?? -1) }
         let e = d.engine!
+        let v = d.playerView!
         func status() -> String {
-            let v = e.videoRenderer.status == .failed ? "FAILED \(e.videoRenderer.error?.localizedDescription ?? "")" : "\(e.videoRenderer.status.rawValue)"
+            let vs = e.videoRenderer.status == .failed ? "FAILED \(e.videoRenderer.error?.localizedDescription ?? "")" : "\(e.videoRenderer.status.rawValue)"
             let a = e.audioRenderer.status == .failed ? "FAILED \(e.audioRenderer.error?.localizedDescription ?? "")" : "\(e.audioRenderer.status.rawValue)"
-            return String(format: "clock=%.3fs rate=%.1f video=%@ audio=%@", e.currentTime, e.synchronizer.rate, v, a)
+            return String(format: "clock=%.3fs rate=%.1f video=%@ audio=%@", e.currentTime, e.synchronizer.rate, vs, a)
         }
-        var checks = [String]()
         var failed = false
-        func at(_ delay: Double, _ block: @escaping () -> Void) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: block)
+        func check(_ ok: Bool, _ what: String) {
+            log("check: \(ok ? "ok  " : "FAIL") \(what)")
+            if !ok { failed = true }
         }
-        var t1 = 0.0
-        at(1) { log("t+1s   " + status()); t1 = e.currentTime }
-        at(4) {
-            log("t+4s   " + status())
-            let advanced = e.currentTime - t1
-            checks.append(String(format: "clock advanced %.2fs over 3s of wall time", advanced))
-            if advanced < 2.5 || advanced > 3.5 { failed = true }
-            e.seek(to: 1200)
-            log("seek → 20:00")
+        // Synthetic input goes through NSApp's event queue, i.e. the same path as real input.
+        func postKey(_ code: UInt16, _ chars: String) {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                NSApp.postEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: d.window.windowNumber, context: nil, characters: chars,
+                                                 charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!,
+                                atStart: false)
+            }
         }
-        at(8) {
-            log("t+8s   " + status())
-            let ct = e.currentTime
-            checks.append(String(format: "after seek clock at %.2fs", ct))
-            if ct < 1201 || ct > 1206 { failed = true }
-            if e.videoRenderer.status == .failed || e.audioRenderer.status == .failed { failed = true }
-            guard #available(macOS 14.4, *) else {
-                checks.forEach { log("check: " + $0) }
-                log(failed ? "AUTOTEST FAILED" : "AUTOTEST PASSED (frame capture needs macOS 14.4)")
+        func postClick(at p: NSPoint) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.postEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [],
+                                                   timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: d.window.windowNumber, context: nil, eventNumber: 0,
+                                                   clickCount: 1, pressure: 1)!, atStart: false)
+            }
+        }
+
+        // Steps run one after another; each waits `delay` seconds after the previous one.
+        var steps = [(delay: Double, run: () -> Void)]()
+        func step(_ delay: Double, _ run: @escaping () -> Void) { steps.append((delay, run)) }
+        func runStep(_ i: Int) {
+            guard i < steps.count else {
+                log(failed ? "AUTOTEST FAILED" : "AUTOTEST PASSED")
                 exit(failed ? 1 : 0)
             }
-            if let pb = e.videoRenderer.displayedPixelBuffer(), let img = cgImage(from: pb) {
-                let sub = d.playerView.selectedSubtitle.map { d.subtitleTracks[$0] }
+            DispatchQueue.main.asyncAfter(deadline: .now() + steps[i].delay) { steps[i].run(); runStep(i + 1) }
+        }
+
+        var mark = 0.0
+        step(1) { log("t+1s   " + status()); mark = e.currentTime }
+        step(3) {
+            log("t+4s   " + status())
+            check(abs(e.currentTime - mark - 3) < 0.5, String(format: "clock advanced %.2fs over 3s of wall time", e.currentTime - mark))
+            e.seek(to: 1200)
+        }
+        step(4) {
+            log("t+8s   " + status())
+            let ct = e.currentTime
+            check(ct > 1201 && ct < 1206, String(format: "seek to 20:00 → clock at %.2fs", ct))
+            check(e.videoRenderer.status != .failed && e.audioRenderer.status != .failed, "renderers healthy")
+            if #available(macOS 14.4, *) {
+                let sub = v.selectedSubtitle.map { d.subtitleTracks[$0] }
                 let ns = Int64(ct * 1e9)
                 if let s = sub { log("subtitle cues active at \(formatTime(ct)): \(s.active(at: ns))") }
-                if let final = compose(frame: img, track: sub, at: ns), savePNG(final, to: out) {
-                    checks.append("displayed frame \(img.width)x\(img.height) saved to \(out)")
-                }
-            } else {
-                checks.append("no displayed pixel buffer")
-                failed = true
+                let img = e.videoRenderer.displayedPixelBuffer().flatMap(cgImage(from:))
+                let saved = img.flatMap { compose(frame: $0, track: sub, at: ns) }.map { savePNG($0, to: out) } ?? false
+                check(saved, "displayed frame saved to \(out)")
             }
-            checks.forEach { log("check: " + $0) }
-            log(failed ? "AUTOTEST FAILED" : "AUTOTEST PASSED")
-            exit(failed ? 1 : 0)
+            mark = e.currentTime
+            postKey(124, String(UnicodeScalar(NSRightArrowFunctionKey)!))
         }
+        step(1) {
+            let jumped = e.currentTime - mark
+            check(jumped > 10.3 && jumped < 12, String(format: "→ key skipped forward %.2fs", jumped))
+            postKey(49, " ")
+        }
+        step(0.6) {
+            check(!e.isPlaying, "space paused playback")
+            postKey(49, " ")
+        }
+        step(0.6) {
+            check(e.isPlaying, "space resumed playback")
+            v.revealControls()
+        }
+        step(0.4) {
+            let tl = v.timeline
+            postClick(at: tl.convert(NSPoint(x: tl.bounds.midX, y: tl.bounds.midY), to: nil))
+        }
+        step(1.5) {
+            let half = e.duration / 2
+            check(abs(e.currentTime - half) < 5,
+                  String(format: "timeline click at 50%% → clock %.1fs (target %.1fs)", e.currentTime, half))
+            if #available(macOS 14.4, *) { check(captureWindow(v, engine: e, to: uiOut), "window UI saved to \(uiOut)") }
+            v.toggleFullScreen()
+        }
+        step(2) {
+            check(v.isFullScreen, "entered full screen")
+            v.toggleFullScreen()
+        }
+        step(2) { check(!v.isFullScreen, "left full screen") }
+        runStep(0)
     }
 } else if let r = requestedSub {
     delegate.onLaunch = { d in d.playerView.selectSubtitle(r ?? -1) }
