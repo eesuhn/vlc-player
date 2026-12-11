@@ -3,7 +3,8 @@
 Native macOS `.mkv` player with subtitle support, written from scratch in Swift (AppKit, no Xcode
 project, no third-party dependencies). Do **not** pull in VLC, libVLC, ffmpeg/libav*, mpv or similar
 player libraries — the demuxer, A/V sync and subtitle rendering are meant to be our own code.
-Decoding itself is delegated to the OS (VideoToolbox / AudioToolbox via AVFoundation sample-buffer renderers).
+Decoding itself is delegated to the OS (video: our own `VTDecompressionSession`; audio: AudioToolbox via
+`AVSampleBufferAudioRenderer`).
 
 ## Build & run
 
@@ -72,7 +73,7 @@ PGS subtitles zlib-compressed (track 3, default), SRT (track 4). Good subtitle t
 | `MKVDemuxer.swift` | `MKVFile` (mmap + EBML parsing of SeekHead/Info/Tracks/Cues) and `MKVReader` (independent cursor over clusters → `MKVPacket`; lacing; zlib / header-stripping content encoding; cue-based `seek`). |
 | `PGS.swift` | `PGSParser` (PCS/PDS/ODS/END segment state machine → `PGSDisplay`) and `PGSObject.makeImage()` (RLE + BT.709 YCbCr palette → `CGImage`, decoded lazily on display). |
 | `Subtitles.swift` | `SubtitleTrack` (cue storage + binary-search `active(at:)`), `SubtitleScanner` (background pre-scan of all subtitle blocks), `SubtitleRenderer` (text/PGS → positioned `SubtitleSprite`s). |
-| `Playback.swift` | Format descriptions (hvcC/avcC/av1C atoms, AAC ES_Descriptor cookie), `CMSampleBuffer` builders, `PlaybackEngine` (feeds `AVSampleBufferDisplayLayer` + `AVSampleBufferAudioRenderer` under one `AVSampleBufferRenderSynchronizer`). |
+| `Playback.swift` | Format descriptions (hvcC/avcC/av1C atoms, AAC ES_Descriptor cookie), `CMSampleBuffer` builders, `PlaybackEngine` (decodes video with VideoToolbox + a PTS reorder buffer and feeds the frames to `AVSampleBufferDisplayLayer`, compressed audio to `AVSampleBufferAudioRenderer`, under one `AVSampleBufferRenderSynchronizer`). |
 | `PlayerView.swift` | `PlayerView`: video layer, subtitle host view (lifted above the bar), player actions + `handleKey`, click/double-click, control fade, 30 Hz `tick()`. |
 | `ControlBar.swift` | `ControlBar` HUD (time labels, timeline, transport, volume, subtitle menu, full screen) and `HUDButton`; `subtitleMenuItems` shared with the menu bar. |
 | `TimelineView.swift` | Custom seek bar: click to jump, drag to scrub, hover preview; seeks once on mouse-up. |
@@ -84,7 +85,13 @@ PGS subtitles zlib-compressed (track 3, default), SRT (track 4). Good subtitle t
 Conventions and invariants:
 
 - **Timestamps are `Int64` nanoseconds** everywhere internally (`cmTime(_:)` converts, timescale 1e9).
-  Matroska block times are PTS; video samples are enqueued in decode order with an invalid DTS.
+  Matroska block times are PTS; video is decoded in file (decode) order with an invalid DTS, then
+  reordered by PTS before it reaches the renderer.
+- **Video is decoded by us, not the display layer:** letting `AVSampleBufferDisplayLayer` decode
+  compressed HEVC dropped 1–5 frames/s (worse in full screen) while the feed was seconds ahead; enqueueing
+  decoded frames drops none. VideoToolbox outputs in decode order even with temporal processing, hence
+  the reorder buffer (`reorderDepth` grows if a frame ever arrives too late). The renderer only accepts
+  ~0.2 s of decoded frames, so the feed queue must never block for long.
 - **Audio PTS are counted in samples** from the first packet after a start/seek, not taken from the
   container: Matroska rounds block times to the TimecodeScale (often 1 ms, vs 21.33 ms AAC frames) and the
   audio renderer turns every sub-ms gap/overlap into a click. Resync only when off by > half a frame.
@@ -94,8 +101,8 @@ Conventions and invariants:
   is only set from `queue` (seek, play/pause), so back-to-back seeks can't interleave with a flush and
   stall the clock; `currentTime` reports the pending seek target until it lands. UI and `SubtitleTrack` mutation are
   main-thread only; the scanner hands batches to main via `DispatchQueue.main.async`.
-- **Seeking** goes to the cue at/before the target, marks frames before the target
-  `kCMSampleAttachmentKey_DoNotDisplay`, drops earlier audio, then restarts data requests.
+- **Seeking** goes to the cue at/before the target, decodes but doesn't enqueue frames before the
+  target, drops earlier audio, then restarts data requests.
 - **PGS geometry:** the PGS canvas (often 1920x1080) is mapped onto the video by width, vertically
   centred, then clamped into the view — needed for cropped encodes (1920x804).
 - One `MKVFile` (mmap) is shared; create a separate `MKVReader` per consumer instead of sharing cursors.

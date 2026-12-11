@@ -5,10 +5,11 @@ A small native macOS `.mkv` player with subtitle support, written from scratch i
 - **Demuxer** (`Sources/MKVDemuxer.swift`): own EBML/Matroska parser — mmap'd file, SeekHead, Info,
   Tracks, Cues (seeking), Clusters, SimpleBlock/BlockGroup, Xiph/EBML/fixed lacing, zlib and
   header-stripping content encodings.
-- **Decoding/output** (`Sources/Playback.swift`): compressed packets are wrapped in `CMSampleBuffer`s
-  and handed to the OS decoders (VideoToolbox HEVC/H.264/AV1, AudioToolbox AAC/AC-3/E-AC-3) via
-  `AVSampleBufferDisplayLayer` + `AVSampleBufferAudioRenderer`, kept in sync by an
-  `AVSampleBufferRenderSynchronizer`. Seeks are frame-accurate (decode from keyframe, hide earlier frames).
+- **Decoding/output** (`Sources/Playback.swift`): video packets are decoded with VideoToolbox
+  (HEVC/H.264/AV1), reordered by PTS and shown through `AVSampleBufferDisplayLayer`; audio packets go to
+  AudioToolbox (AAC/AC-3/E-AC-3) via `AVSampleBufferAudioRenderer` with sample-accurate timestamps; both
+  are kept in sync by an `AVSampleBufferRenderSynchronizer`. Seeks are frame-accurate (decode from
+  keyframe, skip earlier frames).
 - **Subtitles** (`Sources/PGS.swift`, `Sources/Subtitles.swift`): Blu-ray PGS bitmap decoder
   (RLE + YCbCr palettes) and SRT/ASS/WebVTT text rendering, drawn as a layer over the video.
   Subtitle tracks are pre-scanned in the background at startup (~1 s for a 1.6 GB file).

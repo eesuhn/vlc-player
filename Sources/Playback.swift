@@ -1,6 +1,7 @@
 import AVFoundation
 import AudioToolbox
 import CoreMedia
+import VideoToolbox
 
 private let nsTimescale: CMTimeScale = 1_000_000_000
 
@@ -110,7 +111,7 @@ private func makeBlockBuffer(_ data: Data) -> CMBlockBuffer? {
     return st == noErr ? block : nil
 }
 
-func makeVideoSample(_ p: MKVPacket, format: CMFormatDescription, frameDuration: Int64, hidden: Bool) -> CMSampleBuffer? {
+func makeVideoSample(_ p: MKVPacket, format: CMFormatDescription, frameDuration: Int64) -> CMSampleBuffer? {
     guard !p.data.isEmpty, let block = makeBlockBuffer(p.data) else { return nil }
     var timing = CMSampleTimingInfo(duration: frameDuration > 0 ? cmTime(frameDuration) : .invalid,
                                     presentationTimeStamp: cmTime(p.pts), decodeTimeStamp: .invalid)
@@ -120,16 +121,21 @@ func makeVideoSample(_ p: MKVPacket, format: CMFormatDescription, frameDuration:
                                     sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
                                     sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sb) == noErr,
           let sample = sb else { return nil }
-    if let arr = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
+    if !p.keyframe, let arr = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
         let dict = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
-        func set(_ key: CFString) {
-            CFDictionarySetValue(dict, Unmanaged.passUnretained(key).toOpaque(),
-                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
-        }
-        if !p.keyframe { set(kCMSampleAttachmentKey_NotSync) }
-        if hidden { set(kCMSampleAttachmentKey_DoNotDisplay) }
+        CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(),
+                             Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
     }
     return sample
+}
+
+/// Wraps a decoded frame for the video renderer.
+private func makeImageSample(_ image: CVImageBuffer, format: CMVideoFormatDescription, pts: CMTime, duration: CMTime) -> CMSampleBuffer? {
+    var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
+    var sb: CMSampleBuffer?
+    let st = CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: image, formatDescription: format,
+                                                      sampleTiming: &timing, sampleBufferOut: &sb)
+    return st == noErr ? sb : nil
 }
 
 private func makeAudioSample(_ p: MKVPacket, format: CMAudioFormatDescription, pts: CMTime) -> CMSampleBuffer? {
@@ -145,8 +151,8 @@ private func makeAudioSample(_ p: MKVPacket, format: CMAudioFormatDescription, p
 
 // MARK: - Engine
 
-/// Demuxes the file and feeds compressed samples to the system decoders/renderers, which are
-/// clocked by a shared AVSampleBufferRenderSynchronizer (audio is the master clock).
+/// Demuxes the file, decodes video with VideoToolbox and feeds the frames and compressed audio to the
+/// renderers, which are clocked by a shared AVSampleBufferRenderSynchronizer (audio is the master clock).
 final class PlaybackEngine {
     let file: MKVFile
     let videoTrack: MKVTrack?
@@ -166,6 +172,13 @@ final class PlaybackEngine {
     private var eof = false
     private var needKeyframe = true
     private var hideBefore: Int64 = 0
+    private var decoder: VTDecompressionSession?
+    /// Decoded frames sorted by PTS. The decoder outputs in decode order, so a frame is only handed to the
+    /// renderer once `reorderDepth` later-decoded frames are queued behind it.
+    private var decoded = [(image: CVImageBuffer, pts: CMTime, duration: CMTime)]()
+    private var reorderDepth = 4
+    private var lastQueuedPts: CMTime?
+    private var decodedFormat: CMVideoFormatDescription?
     private let audioRate: Int64
     private let audioFramesPerPacket: Int64
     /// PTS of the next audio packet in samples; nil until the first packet after a start or seek.
@@ -240,6 +253,7 @@ final class PlaybackEngine {
             audioRenderer.flush()
             videoPending.removeAll(); videoHead = 0
             audioPending.removeAll(); audioHead = 0
+            flushDecoder()
             audioNextSample = nil
             eof = false
             needKeyframe = true
@@ -266,15 +280,18 @@ final class PlaybackEngine {
     // MARK: Feeding (runs on `queue`)
 
     private func feedAll() {
-        if let fmt = videoFormat, let vt = videoTrack {
-            while videoRenderer.isReadyForMoreMediaData, let p = nextPacket(video: true) {
+        if videoFormat != nil {
+            while videoRenderer.isReadyForMoreMediaData {
+                if decoded.count > reorderDepth { enqueue(decoded.removeFirst()); continue }
+                guard let p = nextPacket(video: true) else {
+                    if eof { while !decoded.isEmpty { enqueue(decoded.removeFirst()) } }    // nothing left to reorder
+                    break
+                }
                 if needKeyframe {
                     guard p.keyframe else { continue }
                     needKeyframe = false
                 }
-                if let sb = makeVideoSample(p, format: fmt, frameDuration: vt.defaultDuration, hidden: p.pts < hideBefore) {
-                    videoRenderer.enqueue(sb)
-                }
+                decode(p)
             }
         }
         if let fmt = audioFormat {
@@ -284,6 +301,63 @@ final class PlaybackEngine {
                 if let sb = makeAudioSample(p, format: fmt, pts: audioTime(of: p)) { audioRenderer.enqueue(sb) }
             }
         }
+    }
+
+    // MARK: Video decoding (runs on `queue`)
+
+    // We decode with our own VTDecompressionSession and enqueue finished frames rather than letting the
+    // renderer decode: it decodes just in time and, on long-GOP HEVC with B-pyramids, misses display
+    // deadlines (several dropped frames per second in full screen) even though the feed is seconds ahead.
+
+    private func decode(_ p: MKVPacket) {
+        guard let fmt = videoFormat,
+              let sample = makeVideoSample(p, format: fmt, frameDuration: videoTrack?.defaultDuration ?? 0) else { return }
+        if decoder == nil {
+            VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: fmt, decoderSpecification: nil,
+                                         imageBufferAttributes: nil, outputCallback: nil, decompressionSessionOut: &decoder)
+        }
+        guard let session = decoder else { return }
+        // Synchronous: the handler runs on `queue` before this returns.
+        let st = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [],
+                                                   infoFlagsOut: nil) { [self] status, _, image, pts, duration in
+            // Errors are expected for leading frames whose references precede a seek point; they're hidden anyway.
+            guard status == noErr, let image else { return }
+            received(image, pts: pts, duration: duration)
+        }
+        if st == kVTInvalidSessionErr {         // e.g. after sleep or a GPU switch: start again at the next keyframe
+            VTDecompressionSessionInvalidate(session)
+            decoder = nil
+            needKeyframe = true
+        }
+    }
+
+    private func received(_ image: CVImageBuffer, pts: CMTime, duration: CMTime) {
+        if let last = lastQueuedPts, CMTimeCompare(pts, last) <= 0 {
+            // A later frame was already handed over, so this one can't be shown: hold more back from now on.
+            if CMTimeCompare(pts, cmTime(hideBefore)) >= 0 { reorderDepth = min(reorderDepth + 1, 16) }
+            return
+        }
+        let i = decoded.firstIndex { CMTimeCompare($0.pts, pts) > 0 } ?? decoded.count
+        decoded.insert((image, pts, duration), at: i)
+    }
+
+    private func enqueue(_ frame: (image: CVImageBuffer, pts: CMTime, duration: CMTime)) {
+        lastQueuedPts = frame.pts
+        guard CMTimeCompare(frame.pts, cmTime(hideBefore)) >= 0 else { return }
+        if decodedFormat.map({ !CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: frame.image) }) ?? true {
+            decodedFormat = nil
+            CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: frame.image,
+                                                         formatDescriptionOut: &decodedFormat)
+        }
+        if let fmt = decodedFormat, let sb = makeImageSample(frame.image, format: fmt, pts: frame.pts, duration: frame.duration) {
+            videoRenderer.enqueue(sb)
+        }
+    }
+
+    /// Seek: drop the held-back frames. The session is kept; decoding restarts at a keyframe.
+    private func flushDecoder() {
+        decoded.removeAll()
+        lastQueuedPts = nil
     }
 
     // MARK: Audio timing

@@ -137,7 +137,7 @@ if let snap = option("--snapshot", count: 2), let seconds = Double(snap[0]) {
     var afterTarget = 0
     while let p = reader.next() {
         if !started { guard p.keyframe else { continue }; started = true }
-        guard let sb = makeVideoSample(p, format: fmt, frameDuration: vt.defaultDuration, hidden: false) else { continue }
+        guard let sb = makeVideoSample(p, format: fmt, frameDuration: vt.defaultDuration) else { continue }
         VTDecompressionSessionDecodeFrame(vs, sampleBuffer: sb, flags: [], infoFlagsOut: nil) { status, _, image, pts, _ in
             guard status == noErr, let pb = image else { errors += 1; return }
             decoded += 1
