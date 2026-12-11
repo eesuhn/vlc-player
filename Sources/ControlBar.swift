@@ -110,6 +110,8 @@ final class ControlBar: NSVisualEffectView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+    // Clicks on the bar's background must not fall through to the video (which toggles playback).
+    override func mouseDown(with event: NSEvent) {}
 
     private static func timeLabel(alignment: NSTextAlignment) -> NSTextField {
         let l = NSTextField(labelWithString: "0:00:00")

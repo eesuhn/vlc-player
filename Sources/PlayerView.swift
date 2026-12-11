@@ -34,7 +34,8 @@ final class PlayerView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // A click that only activates the window must not toggle playback (the controls still accept it).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
 
     private func setupControls() {
         addSubview(controls)
@@ -107,8 +108,20 @@ final class PlayerView: NSView {
         tick()
     }
 
+    private var pendingClick: DispatchWorkItem?
+
+    /// Single click toggles playback, double click toggles full screen. The single-click action waits
+    /// for the double-click interval so a double click doesn't also pause.
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { window?.toggleFullScreen(nil) }
+        pendingClick?.cancel()
+        pendingClick = nil
+        if event.clickCount >= 2 {
+            if event.clickCount == 2 { toggleFullScreen() }
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in self?.togglePlay() }
+        pendingClick = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
     }
 
     /// Rect the picture occupies inside the view (aspect fit).
