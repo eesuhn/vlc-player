@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var engine: PlaybackEngine!
     var subtitleTracks = [SubtitleTrack]()
     var onLaunch: ((AppDelegate) -> Void)?
+    private var keyMonitor: Any?
 
     init(file: MKVFile) { self.file = file }
 
@@ -34,6 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(playerView)
         NSApp.activate(ignoringOtherApps: true)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            return self.playerView.handleKey(event) ? nil : event
+        }
         engine.start()
         onLaunch?(self)
     }

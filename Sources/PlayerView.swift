@@ -44,6 +44,7 @@ final class PlayerView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func setupControls() {
         controls.material = .hudWindow
@@ -79,6 +80,9 @@ final class PlayerView: NSView {
         subtitleMenu.selectItem(at: (selectedSubtitle ?? -1) + 1)
         subtitleMenu.controlSize = .small
         controls.addSubview(subtitleMenu)
+
+        // Controls must never take keyboard focus, or they would eat space/arrow keys.
+        for c in [playButton, slider, subtitleMenu] as [NSControl] { c.refusesFirstResponder = true }
     }
 
     override func layout() {
@@ -148,14 +152,20 @@ final class PlayerView: NSView {
         showOSD("\(delta > 0 ? "»" : "«") \(formatTime(t))")
     }
 
-    override func keyDown(with event: NSEvent) {
+    /// Handles a player hotkey. Called from the window-level key monitor in `AppDelegate`, so it works
+    /// no matter which control has focus. Returns false for keys the player doesn't use.
+    func handleKey(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        guard mods.isEmpty else { return false }       // leave ⌘Q etc. to the menu
         switch event.keyCode {
         case 49: togglePlay()                                   // space
         case 123: seek(by: event.modifierFlags.contains(.shift) ? -60 : -10)   // left
         case 124: seek(by: event.modifierFlags.contains(.shift) ? 60 : 10)     // right
         case 126: engine.volume += 0.1; showOSD("Volume \(Int(engine.volume * 100))%")   // up
         case 125: engine.volume -= 0.1; showOSD("Volume \(Int(engine.volume * 100))%")   // down
-        case 53: if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }  // esc
+        case 53:                                                // esc
+            guard window?.styleMask.contains(.fullScreen) == true else { return false }
+            window?.toggleFullScreen(nil)
         default:
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "s":
@@ -167,9 +177,11 @@ final class PlayerView: NSView {
                 engine.audioRenderer.isMuted.toggle()
                 showOSD(engine.audioRenderer.isMuted ? "Muted" : "Unmuted")
             case "q": NSApp.terminate(nil)
-            default: super.keyDown(with: event)
+            default: return false
             }
         }
+        lastMouseMove = Date()
+        return true
     }
 
     private func showOSD(_ text: String) {
