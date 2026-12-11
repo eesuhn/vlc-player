@@ -271,6 +271,31 @@ if let auto = option("--autotest") {
             check(abs(e.currentTime - half) < 5,
                   String(format: "timeline click at 50%% → clock %.1fs (target %.1fs)", e.currentTime, half))
             if #available(macOS 14.4, *) { check(captureWindow(v, engine: e, to: uiOut), "window UI saved to \(uiOut)") }
+        }
+        // Number-key jumps at several speeds; at 10 ms each seek lands while the previous one is in flight.
+        func frameDigest() -> Int? {
+            guard #available(macOS 14.4, *), let pb = e.videoRenderer.displayedPixelBuffer(),
+                  let data = cgImage(from: pb)?.dataProvider?.data else { return nil }
+            return (data as Data).hashValue
+        }
+        let digitKeyCodes: [UInt16] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
+        var digest: Int?
+        for (gap, keys) in [(0.01, String(repeating: "3719528460", count: 6) + "3"), (0.15, "0123456789876543210"), (0.3, "5172839")] {
+            for (i, digit) in keys.enumerated() {
+                step(i == 0 ? 0 : gap) { postKey(digitKeyCodes[digit.wholeNumberValue!], String(digit)) }
+            }
+            step(2) {
+                let target = e.duration * Double(keys.last!.wholeNumberValue!) / 10
+                check(abs(e.currentTime - target) < 5,
+                      String(format: "number keys every %.2fs → clock %.1fs (target %.1fs)", gap, e.currentTime, target))
+                digest = frameDigest()
+            }
+            step(1) {
+                let now = frameDigest()
+                check(digest != nil && now != nil && digest != now, "video still advancing after number keys every \(gap)s")
+            }
+        }
+        step(0) {
             v.toggleFullScreen()
         }
         step(2) {

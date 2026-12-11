@@ -168,11 +168,15 @@ final class PlaybackEngine {
     private var hideBefore: Int64 = 0
     private(set) var lastPts: Int64 = 0
     private(set) var isPlaying = false
+    /// Target of the newest seek until `queue` has carried it out (main thread only). Reported as the
+    /// current time meanwhile, so relative seeks and the timeline build on the new position.
+    private var pendingSeek: Double?
+    private var seekGeneration = 0
 
     var duration: Double {
         file.duration > 0 ? file.duration : Double(lastPts) / 1e9
     }
-    var currentTime: Double { max(0, CMTimeGetSeconds(synchronizer.currentTime())) }
+    var currentTime: Double { pendingSeek ?? max(0, CMTimeGetSeconds(synchronizer.currentTime())) }
     var reachedEnd: Bool { queue.sync { eof } && currentTime * 1e9 >= Double(lastPts) }
 
     init(file: MKVFile) {
@@ -205,7 +209,7 @@ final class PlaybackEngine {
 
     func setPlaying(_ play: Bool) {
         isPlaying = play
-        synchronizer.rate = play ? 1 : 0
+        queue.async { [self] in synchronizer.rate = play ? 1 : 0 }     // ordered after in-flight seeks
     }
 
     var volume: Float {
@@ -215,11 +219,16 @@ final class PlaybackEngine {
 
     /// Seeks to `seconds`: decoding restarts at the preceding keyframe, and frames before the
     /// target are decoded but not displayed, so the jump is frame-accurate.
+    /// The synchronizer is only driven from `queue`: setting its rate from main while an earlier seek is
+    /// mid-flush (rapid number keys) can leave it at rate 1 with a clock that never advances.
     func seek(to seconds: Double) {
         let target = Int64(max(0, min(seconds, max(duration - 0.5, 0))) * 1e9)
         let resume = isPlaying
-        synchronizer.setRate(0, time: cmTime(target))
+        seekGeneration += 1
+        let generation = seekGeneration
+        pendingSeek = Double(target) / 1e9
         queue.async { [self] in
+            synchronizer.setRate(0, time: cmTime(target))
             videoRenderer.flush()
             audioRenderer.flush()
             videoPending.removeAll(); videoHead = 0
@@ -231,6 +240,7 @@ final class PlaybackEngine {
             feedAll()
             requestData()
             synchronizer.setRate(resume ? 1 : 0, time: cmTime(target))
+            DispatchQueue.main.async { if self.seekGeneration == generation { self.pendingSeek = nil } }
         }
     }
 

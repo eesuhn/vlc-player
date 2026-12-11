@@ -46,7 +46,7 @@ make info movie.mkv                          # list tracks / cue count
 There is no unit-test target; verify with the built-in self-test modes against a real file:
 
 ```sh
-make test shin-godzilla.mkv               # --snapshot at 0:39 + --autotest (clock, seek, → key, space, timeline click, full screen)
+make test shin-godzilla.mkv               # --snapshot at 0:39 + --autotest (clock, seek, → key, space, timeline click, number keys, full screen)
 make test shin-godzilla.mkv SUB=4         # same with the SRT track
 make snapshot shin-godzilla.mkv AT=1203   # build/snapshot.png at an arbitrary time
 ```
@@ -87,7 +87,9 @@ Conventions and invariants:
   Matroska block times are PTS; video samples are enqueued in decode order with an invalid DTS.
 - **Threading:** all demuxing/enqueueing in `PlaybackEngine` happens on its private serial `queue`;
   both renderers' `requestMediaDataWhenReady` callbacks call `feedAll()`, which feeds *both* streams so
-  neither stalls on the other's backlog (capped at 1500 packets). UI and `SubtitleTrack` mutation are
+  neither stalls on the other's backlog (capped at 1500 packets). After `start()`, the synchronizer's rate
+  is only set from `queue` (seek, play/pause), so back-to-back seeks can't interleave with a flush and
+  stall the clock; `currentTime` reports the pending seek target until it lands. UI and `SubtitleTrack` mutation are
   main-thread only; the scanner hands batches to main via `DispatchQueue.main.async`.
 - **Seeking** goes to the cue at/before the target, marks frames before the target
   `kCMSampleAttachmentKey_DoNotDisplay`, drops earlier audio, then restarts data requests.
