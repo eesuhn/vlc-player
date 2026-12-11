@@ -231,13 +231,36 @@ final class PlayerView: NSView {
         controls.update(time: now, duration: engine.duration, playing: engine.isPlaying,
                         volume: engine.volume, muted: engine.audioRenderer.isMuted)
 
-        let showControls = !engine.isPlaying || timeline.isScrubbing || Date().timeIntervalSince(lastMouseMove) < 2.5
-        if controls.isHidden == showControls {
-            controls.isHidden = !showControls
-            if showControls { NSCursor.unhide() } else { NSCursor.setHiddenUntilMouseMoves(true) }
-        }
+        let mouse = convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        let pointerOnBar = !controls.isHidden && controls.frame.contains(mouse)
+        setControlsVisible(!engine.isPlaying || timeline.isScrubbing || pointerOnBar
+                           || Date().timeIntervalSince(lastMouseMove) < 2.5)
         if Date() > osdUntil, !osdLayer.isHidden { osdLayer.isHidden = true }
         updateSubtitles(at: Int64(now * 1e9))
+    }
+
+    private var controlsVisible = true
+
+    /// Fades the control bar in or out; the cursor hides along with it while it is over the video.
+    private func setControlsVisible(_ visible: Bool) {
+        guard visible != controlsVisible else { return }
+        controlsVisible = visible
+        if visible { controls.isHidden = false }        // hidden views also stop taking clicks
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.25
+            controls.animator().alphaValue = visible ? 1 : 0
+        }, completionHandler: { [weak self] in
+            guard let self, !self.controlsVisible else { return }
+            self.controls.isHidden = true
+        })
+        if visible {
+            NSCursor.unhide()
+        } else {
+            previewBubble.isHidden = true
+            if bounds.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) {
+                NSCursor.setHiddenUntilMouseMoves(true)
+            }
+        }
     }
 
     func updateSubtitles(at t: Int64) {
