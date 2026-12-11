@@ -52,6 +52,7 @@ final class ControlBar: NSVisualEffectView {
     var onVolume: (Float) -> Void = { _ in }
     var onMute: () -> Void = {}
     var onSubtitle: (Int) -> Void = { _ in }          // track index, -1 = off
+    var onFullScreen: () -> Void = {}
 
     private let elapsedLabel = ControlBar.timeLabel(alignment: .left)
     private let remainingLabel = ControlBar.timeLabel(alignment: .right)
@@ -61,6 +62,7 @@ final class ControlBar: NSVisualEffectView {
     private let volumeButton = HUDButton(symbol: "speaker.wave.2.fill", size: 14, label: "Mute")
     private let volumeSlider = HUDSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let subtitleButton = HUDButton(symbol: "captions.bubble", size: 16, label: "Subtitles")
+    private let fullScreenButton = HUDButton(symbol: "arrow.up.left.and.arrow.down.right", size: 15, label: "Enter Full Screen")
     private var subtitleLabels = [String]()
     private var selectedSubtitle: Int?
     private var showRemaining = true
@@ -78,7 +80,7 @@ final class ControlBar: NSVisualEffectView {
         layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
 
         for v in [elapsedLabel, remainingLabel, timeline, backButton, playButton, forwardButton,
-                  volumeButton, volumeSlider, subtitleButton] as [NSView] { addSubview(v) }
+                  volumeButton, volumeSlider, subtitleButton, fullScreenButton] as [NSView] { addSubview(v) }
 
         backButton.target = self; backButton.action = #selector(back)
         playButton.target = self; playButton.action = #selector(playPause)
@@ -96,6 +98,9 @@ final class ControlBar: NSVisualEffectView {
         subtitleButton.target = self
         subtitleButton.action = #selector(showSubtitleMenu)
         subtitleButton.toolTip = "Subtitles (S)"
+        fullScreenButton.target = self
+        fullScreenButton.action = #selector(fullScreen)
+        fullScreenButton.toolTip = "Full Screen (F)"
 
         remainingLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(toggleRemaining)))
         remainingLabel.toolTip = "Click to switch between remaining and total time"
@@ -128,7 +133,8 @@ final class ControlBar: NSVisualEffectView {
         playButton.frame = NSRect(x: backButton.frame.maxX + 4, y: rowY - 1, width: 38, height: 36)
         forwardButton.frame = NSRect(x: playButton.frame.maxX + 4, y: rowY, width: 34, height: 34)
 
-        subtitleButton.frame = NSRect(x: w - pad - 30, y: rowY + 2, width: 32, height: 30)
+        fullScreenButton.frame = NSRect(x: w - pad - 28, y: rowY + 2, width: 30, height: 30)
+        subtitleButton.frame = NSRect(x: fullScreenButton.frame.minX - 38, y: rowY + 2, width: 32, height: 30)
         let showSlider = w >= 420
         volumeSlider.isHidden = !showSlider
         volumeSlider.frame = NSRect(x: subtitleButton.frame.minX - 18 - 80, y: rowY + 8, width: 80, height: 18)
@@ -188,6 +194,11 @@ final class ControlBar: NSVisualEffectView {
                                  label: selected == nil ? "Subtitles off" : "Subtitles on")
     }
 
+    func setFullScreen(_ on: Bool) {
+        fullScreenButton.setSymbol(on ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                                   label: on ? "Exit Full Screen" : "Enter Full Screen")
+    }
+
     @objc private func showSubtitleMenu() {
         let menu = NSMenu()
         menu.appearance = NSAppearance(named: .darkAqua)
@@ -205,6 +216,7 @@ final class ControlBar: NSVisualEffectView {
     @objc private func forward() { onSkip(10) }
     @objc private func playPause() { onPlayPause() }
     @objc private func mute() { onMute() }
+    @objc private func fullScreen() { onFullScreen() }
     @objc private func volumeChanged() { onVolume(volumeSlider.floatValue) }
     @objc private func subtitleChosen(_ sender: NSMenuItem) { onSubtitle(sender.tag) }
     @objc private func toggleRemaining() { showRemaining.toggle() }

@@ -43,6 +43,7 @@ final class PlayerView: NSView {
         controls.onMute = { [weak self] in self?.toggleMute() }
         controls.onVolume = { [weak self] v in self?.setVolume(v) }
         controls.onSubtitle = { [weak self] i in self?.selectSubtitle(i) }
+        controls.onFullScreen = { [weak self] in self?.toggleFullScreen() }
         controls.setSubtitles(subtitleTracks.map(\.label), selected: selectedSubtitle)
 
         timeline.duration = max(engine.duration, 1)
@@ -81,7 +82,22 @@ final class PlayerView: NSView {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
+        NotificationCenter.default.removeObserver(self)
+        guard let window else { return }
+        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(fullScreenChanged), name: name, object: window)
+        }
     }
+
+    @objc private func fullScreenChanged() {
+        controls.setFullScreen(isFullScreen)
+        revealControls()
+    }
+
+    var isFullScreen: Bool { window?.styleMask.contains(.fullScreen) == true }
+
+    /// The title bar floats over the video (full-size content view), so it fades with the controls.
+    private var titleBar: NSView? { window?.standardWindowButton(.closeButton)?.superview }
 
     override func mouseMoved(with event: NSEvent) { revealControls() }
 
@@ -184,7 +200,7 @@ final class PlayerView: NSView {
         case 115: jump(toFraction: 0)                           // home
         case 119: engine.seek(to: engine.duration); showFeedback("forward.end.fill", "End")   // end
         case 53:                                                // esc
-            guard window?.styleMask.contains(.fullScreen) == true else { return false }
+            guard isFullScreen else { return false }
             toggleFullScreen()
         default:
             switch key {
@@ -235,6 +251,7 @@ final class PlayerView: NSView {
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.25
             controls.animator().alphaValue = visible ? 1 : 0
+            if !isFullScreen { titleBar?.animator().alphaValue = visible ? 1 : 0 }
         }, completionHandler: { [weak self] in
             guard let self, !self.controlsVisible else { return }
             self.controls.isHidden = true

@@ -24,10 +24,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             size.height = (size.width * CGFloat(v.displayHeight) / CGFloat(v.displayWidth)).rounded()
         }
         window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = file.title.isEmpty ? (file.path as NSString).lastPathComponent : file.title
         window.collectionBehavior = [.fullScreenPrimary]
+        window.titlebarAppearsTransparent = true
+        window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = .black
         window.contentAspectRatio = size
         playerView = PlayerView(engine: engine, subtitles: subtitleTracks, initialSubtitle: initial)
