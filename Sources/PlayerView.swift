@@ -6,7 +6,10 @@ final class PlayerView: NSView {
     let engine: PlaybackEngine
     let subtitleTracks: [SubtitleTrack]
     private(set) var selectedSubtitle: Int?            // index into subtitleTracks
-    private let subtitleLayer = CALayer()
+    /// Hosts the subtitle sprites in its own view so they stack below the controls deterministically.
+    private let subtitleView = PassthroughView()
+    private var subtitleLayer: CALayer { subtitleView.layer! }
+    private var subtitleLift: CGFloat = 0
     private let feedback = FeedbackView()
     let controls = ControlBar()
     var timeline: TimelineView { controls.timeline }
@@ -24,7 +27,8 @@ final class PlayerView: NSView {
         layer = CALayer()
         layer?.backgroundColor = CGColor.black
         layer?.addSublayer(engine.videoLayer)
-        layer?.addSublayer(subtitleLayer)
+        subtitleView.wantsLayer = true
+        addSubview(subtitleView)
         setupControls()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
@@ -70,7 +74,7 @@ final class PlayerView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         engine.videoLayer.frame = bounds
-        subtitleLayer.frame = bounds
+        subtitleView.frame = bounds
         CATransaction.commit()
         let w = min(bounds.width - 32, 760)
         controls.frame = NSRect(x: (bounds.width - w) / 2, y: 16, width: w, height: ControlBar.height)
@@ -252,6 +256,7 @@ final class PlayerView: NSView {
         setControlsVisible(!engine.isPlaying || timeline.isScrubbing || pointerOnBar
                            || Date().timeIntervalSince(lastMouseMove) < 2.5)
         updateSubtitles(at: Int64(now * 1e9))
+        updateSubtitleLift()
     }
 
     private var controlsVisible = true
@@ -279,6 +284,20 @@ final class PlayerView: NSView {
         }
     }
 
+    /// Moves the subtitles up while the control bar is visible, so the bar never covers them.
+    private func updateSubtitleLift() {
+        var lift: CGFloat = 0
+        if controlsVisible, let lowest = subtitleLayer.sublayers?.map(\.frame.minY).min() {
+            lift = max(0, controls.frame.maxY + 10 - lowest)
+        }
+        guard lift != subtitleLift else { return }
+        subtitleLift = lift
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.25)
+        subtitleLayer.sublayerTransform = CATransform3DMakeTranslation(0, lift, 0)
+        CATransaction.commit()
+    }
+
     func updateSubtitles(at t: Int64) {
         guard let si = selectedSubtitle else {
             if !lastSubtitleKey.isEmpty { subtitleLayer.sublayers = nil; lastSubtitleKey = "" }
@@ -303,4 +322,9 @@ final class PlayerView: NSView {
         }
         CATransaction.commit()
     }
+}
+
+/// Layer host that never takes mouse events.
+final class PassthroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
