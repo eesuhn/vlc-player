@@ -219,8 +219,14 @@ final class PlaybackEngine {
         if audioFormat != nil { synchronizer.addRenderer(audioRenderer) }
     }
 
-    func start() {
+    /// Starts playback, at `seconds` if given (same frame-accurate positioning as `seek`).
+    func start(at seconds: Double = 0) {
+        let target = clampedTarget(seconds)
         let first: Int64 = queue.sync {
+            if target > 0 {
+                reposition(to: target)
+                return target
+            }
             feedAll()
             let v = videoPending.first?.pts, a = audioPending.first?.pts
             return min(v ?? 0, a ?? 0)
@@ -245,30 +251,39 @@ final class PlaybackEngine {
     /// Seeks to `seconds`: decoding restarts at the preceding keyframe, and frames before the
     /// target are decoded but not displayed, so the jump is frame-accurate.
     /// The synchronizer is only driven from `queue`: setting its rate from main while an earlier seek is
-    /// mid-flush (rapid number keys) can leave it at rate 1 with a clock that never advances.
+    /// mid-flush (rapid seek keys) can leave it at rate 1 with a clock that never advances.
     func seek(to seconds: Double) {
-        let target = Int64(max(0, min(seconds, max(duration - 0.5, 0))) * 1e9)
+        let target = clampedTarget(seconds)
         let resume = isPlaying
         seekGeneration += 1
         let generation = seekGeneration
         pendingSeek = Double(target) / 1e9
         queue.async { [self] in
             synchronizer.setRate(0, time: cmTime(target))
-            videoRenderer.flush()
-            audioRenderer.flush()
-            videoPending.removeAll(); videoHead = 0
-            audioPending.removeAll(); audioHead = 0
-            flushDecoder()
-            audioNextSample = nil
-            eof = false
-            needKeyframe = true
-            hideBefore = target
-            reader.seek(to: target, track: videoTrack?.number ?? audioTrack?.number ?? 0)
-            feedAll()
+            reposition(to: target)
             requestData()
             synchronizer.setRate(resume ? 1 : 0, time: cmTime(target))
             DispatchQueue.main.async { if self.seekGeneration == generation { self.pendingSeek = nil } }
         }
+    }
+
+    private func clampedTarget(_ seconds: Double) -> Int64 {
+        Int64(max(0, min(seconds, max(duration - 0.5, 0))) * 1e9)
+    }
+
+    /// Drops everything queued and refills from the keyframe before `target` (runs on `queue`).
+    private func reposition(to target: Int64) {
+        videoRenderer.flush()
+        audioRenderer.flush()
+        videoPending.removeAll(); videoHead = 0
+        audioPending.removeAll(); audioHead = 0
+        flushDecoder()
+        audioNextSample = nil
+        eof = false
+        needKeyframe = true
+        hideBefore = target
+        reader.seek(to: target, track: videoTrack?.number ?? audioTrack?.number ?? 0)
+        feedAll()
     }
 
     private func requestData() {
