@@ -6,8 +6,12 @@ import VideoToolbox
 
 let usage = """
 usage: mkvplayer <file.mkv> [options]
+       mkvplayer --pick DIR [--state FILE]
   (no options)               open the player window
   --sub N                    start with subtitle track N (MKV track number), 0 = off
+  --start SEC                start playing at SEC seconds
+  --state FILE               remember position and subtitle track per movie in FILE (JSON)
+  --pick DIR                 choose a movie in DIR from a terminal menu; prints its path and start time
   --info                     print the tracks and exit
   --snapshot SEC OUT.png     decode the frame at SEC seconds, burn in subtitles, save PNG, exit
   --autotest OUT.png         play, seek, drive hotkeys/timeline/full screen, save frame + UI, quit
@@ -16,13 +20,18 @@ keys: space play/pause · ←/→ ±10s (shift ±60s) · ↑/↓ volume · m mut
 """
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let path = args.first, !path.hasPrefix("-") else {
-    print(usage)
-    exit(1)
-}
 func option(_ name: String, count: Int = 1) -> [String]? {
     guard let i = args.firstIndex(of: name), i + count < args.count else { return nil }
     return Array(args[(i + 1)...(i + count)])
+}
+let history = option("--state").map { WatchHistory(path: $0[0]) }
+
+if let pick = option("--pick") {
+    exit(Picker.run(dir: pick[0], history: history))
+}
+guard let path = args.first, !path.hasPrefix("-") else {
+    print(usage)
+    exit(1)
 }
 
 let file: MKVFile
@@ -176,7 +185,7 @@ if let snap = option("--snapshot", count: 2), let seconds = Double(snap[0]) {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
-let delegate = AppDelegate(file: file)
+let delegate = AppDelegate(file: file, history: history, startAt: option("--start").flatMap { Double($0[0]) } ?? 0)
 app.delegate = delegate
 
 if let auto = option("--autotest") {
@@ -227,7 +236,13 @@ if let auto = option("--autotest") {
         }
 
         var mark = 0.0
-        step(1) { log("t+1s   " + status()); mark = e.currentTime }
+        step(1) {
+            log("t+1s   " + status())
+            mark = e.currentTime
+            if d.startAt > 0 {
+                check(mark >= d.startAt && mark < d.startAt + 3, String(format: "--start %.0f → clock at %.2fs", d.startAt, mark))
+            }
+        }
         step(3) {
             log("t+4s   " + status())
             check(abs(e.currentTime - mark - 3) < 0.5, String(format: "clock advanced %.2fs over 3s of wall time", e.currentTime - mark))
@@ -310,6 +325,16 @@ if let auto = option("--autotest") {
             v.toggleFullScreen()
         }
         step(2) { check(!v.isFullScreen, "left full screen") }
+        if let h = d.history {
+            step(0) {
+                v.cycleSubtitles()                                      // saves via onSubtitleChange
+                let saved = h.entry(for: d.file.path)
+                let sub = v.selectedSubtitle.map { d.subtitleTracks[$0].info.number } ?? 0
+                check(saved?.subtitle == sub, "subtitle choice saved (track \(sub), got \(saved?.subtitle.map(String.init) ?? "nil"))")
+                check(saved?.position.map { abs($0 - e.currentTime) < 1 } == true,
+                      String(format: "position saved (clock %.1fs, got %@)", e.currentTime, saved?.position.map { String(format: "%.1fs", $0) } ?? "nil"))
+            }
+        }
         runStep(0)
     }
 } else if let r = requestedSub {

@@ -1,11 +1,15 @@
-# mkvplayer — build, run and verify. `make help` lists the targets.
+# vlc-player — build, run and verify. `make help` lists the targets.
 #
-#   make run movie.mkv                # play a movie (required; there is no default)
-#   make run movie.mkv SUB=4          # also pick a subtitle track (SUB=0 turns subtitles off)
-#   make run FILE="odd  name.mkv"     # FILE= still works, e.g. for names with repeated spaces
+#   make run                          # choose a movie from movies/ (resumes where you left off)
+#   make run SUB=4                    # also pick a subtitle track (SUB=0 turns subtitles off)
+#   make info movie.mkv               # info/snapshot/test take a movie: a path, or a name in movies/
+#   make info FILE="odd  name.mkv"    # FILE= still works, e.g. for names with repeated spaces
 
 FILE      ?=
-MOVIE_GOALS := run info snapshot test
+MOVIE_GOALS := info snapshot test
+MOVIES_DIR := movies
+# Per-movie resume position and subtitle choice, written by the player.
+HISTORY   := $(MOVIES_DIR)/.history.json
 EMPTY :=
 SPACE := $(EMPTY) $(EMPTY)
 
@@ -27,6 +31,12 @@ ifneq ($(filter $(MOVIE_GOALS),$(firstword $(MAKECMDGOALS))),)
       .PHONY: $(MOVIE_GOAL)
       $(eval $(MOVIE_GOAL):;@:)
     endif
+  endif
+endif
+# A bare name that isn't in the current directory is looked up in the movie folder.
+ifneq ($(FILE),)
+  ifeq ($(shell [ ! -e "$(FILE)" ] && [ -f "$(MOVIES_DIR)/$(FILE)" ] && echo y),y)
+    FILE := $(MOVIES_DIR)/$(FILE)
   endif
 endif
 SUB       ?=
@@ -61,7 +71,7 @@ Q := $(if $(filter 1,$(V)),,@)
 .PHONY: help deps setup hooks build run info snapshot test clean check-file
 
 help: ## Show this help
-	@echo "Usage: make <target> [movie.mkv] [SUB=track]   (run/info/snapshot/test need a movie)"
+	@echo "Usage: make <target> [movie.mkv] [SUB=track]   (info/snapshot/test need a movie; run picks one from $(MOVIES_DIR)/)"
 	@echo
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
 
@@ -110,10 +120,11 @@ check-file:
 		exit 1; \
 	fi
 
-run: check-file $(DEPS_STAMP) hooks build ## Play a movie: make run movie.mkv [SUB=N]; logs go to build/mkvplayer.log
-	@echo "Playing $(FILE) (log: $(RUN_LOG))"
-	@open -W -n "$(APP)" --stdout "$(CURDIR)/$(RUN_LOG)" --stderr "$(CURDIR)/$(RUN_LOG)" \
-		--args "$$(cd "$$(dirname "$(FILE)")" && pwd)/$$(basename "$(FILE)")" $(PLAYER_ARGS)
+run: $(DEPS_STAMP) hooks build ## Choose a movie from movies/ and play it [SUB=N]; logs go to build/mkvplayer.log
+	$(Q)sel=$$($(BIN) --pick $(MOVIES_DIR) --state "$(HISTORY)") || exit 1; [ -n "$$sel" ] || exit 0; \
+	movie=$$(printf '%s\n' "$$sel" | sed -n 1p); start=$$(printf '%s\n' "$$sel" | sed -n 2p); \
+	open -W -n "$(APP)" --stdout "$(CURDIR)/$(RUN_LOG)" --stderr "$(CURDIR)/$(RUN_LOG)" \
+		--args "$$movie" --start "$$start" --state "$(CURDIR)/$(HISTORY)" $(PLAYER_ARGS)
 
 info: check-file build ## Print the tracks: make info movie.mkv
 	@$(BIN) "$(FILE)" --info
@@ -121,9 +132,10 @@ info: check-file build ## Print the tracks: make info movie.mkv
 snapshot: check-file build ## Frame at AT seconds + subtitles → build/snapshot.png: make snapshot movie.mkv AT=120
 	$(Q)$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/snapshot.png $(PLAYER_ARGS)
 
-test: check-file build ## Self-test on a movie: snapshot, then live playback/seek/input checks
+test: check-file build ## Self-test on a movie: snapshot, then live playback/seek/input/resume checks
 	$(Q)$(BIN) "$(FILE)" --snapshot $(AT) $(BUILD_DIR)/test-snapshot.png $(PLAYER_ARGS)
-	$(Q)$(BIN) "$(FILE)" --autotest $(BUILD_DIR)/test-autotest.png $(PLAYER_ARGS)
+	$(Q)rm -f $(BUILD_DIR)/test-history.json
+	$(Q)$(BIN) "$(FILE)" --autotest $(BUILD_DIR)/test-autotest.png --start 30 --state $(BUILD_DIR)/test-history.json $(PLAYER_ARGS)
 
 clean: ## Remove build output
 	$(Q)rm -rf $(BUILD_DIR)

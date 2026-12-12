@@ -2,6 +2,8 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let file: MKVFile
+    let history: WatchHistory?
+    let startAt: Double
     var window: NSWindow!
     var playerView: PlayerView!
     var engine: PlaybackEngine!
@@ -9,14 +11,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var onLaunch: ((AppDelegate) -> Void)?
     private var keyMonitor: Any?
     private var subtitlesMenu: NSMenu?
+    private var saveTimer: Timer?
 
-    init(file: MKVFile) { self.file = file }
+    init(file: MKVFile, history: WatchHistory? = nil, startAt: Double = 0) {
+        self.file = file
+        self.history = history
+        self.startAt = startAt
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
         engine = PlaybackEngine(file: file)
         subtitleTracks = file.tracks.filter(SubtitleTrack.isSupported).map(SubtitleTrack.init)
-        let initial = subtitleTracks.firstIndex { $0.info.isDefault || $0.info.isForced } ?? (subtitleTracks.isEmpty ? nil : 0)
+        let initial = savedSubtitle()
+            ?? subtitleTracks.firstIndex { $0.info.isDefault || $0.info.isForced } ?? (subtitleTracks.isEmpty ? nil : 0)
         startSubtitleScan()
 
         var size = NSSize(width: 1280, height: 720)
@@ -42,11 +50,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, event.window === self.window else { return event }
             return self.playerView.handleKey(event) ? nil : event
         }
-        engine.start()
+        engine.start(at: startAt)
+        if history != nil {
+            playerView.onSubtitleChange = { [weak self] in self?.saveHistory() }
+            saveTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.saveHistory() }
+        }
         onLaunch?(self)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    // Also runs after the window is closed, since the app then terminates.
+    func applicationWillTerminate(_ notification: Notification) { saveHistory() }
+
+    // MARK: Watch history
+
+    /// Subtitle track remembered for this movie: `.some(nil)` = off, nil = nothing usable saved.
+    private func savedSubtitle() -> Int?? {
+        guard let n = history?.entry(for: file.path)?.subtitle else { return nil }
+        if n == 0 { return .some(nil) }
+        return subtitleTracks.firstIndex { $0.info.number == n }.map { .some($0) }
+    }
+
+    func saveHistory() {
+        guard let history, let engine, let playerView else { return }
+        let position = engine.reachedEnd ? nil : WatchHistory.resumePosition(engine.currentTime, duration: engine.duration)
+        let subtitle = playerView.selectedSubtitle.map { subtitleTracks[$0].info.number } ?? 0
+        history.update(file.path) { e in
+            e.position = position
+            e.subtitle = subtitle
+        }
+    }
 
     private func startSubtitleScan() {
         let tracks = subtitleTracks

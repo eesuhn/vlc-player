@@ -6,6 +6,7 @@ final class PlayerView: NSView {
     let engine: PlaybackEngine
     let subtitleTracks: [SubtitleTrack]
     private(set) var selectedSubtitle: Int?            // index into subtitleTracks
+    var onSubtitleChange: (() -> Void)?
     /// Hosts the subtitle sprites in its own view so they stack below the controls deterministically.
     private let subtitleView = PassthroughView()
     private var subtitleLayer: CALayer { subtitleView.layer! }
@@ -158,6 +159,7 @@ final class PlayerView: NSView {
         showFeedback(selectedSubtitle == nil ? "captions.bubble" : "captions.bubble.fill",
                      selectedSubtitle.map { subtitleTracks[$0].label } ?? "Subtitles Off")
         lastSubtitleKey = ""
+        onSubtitleChange?()
     }
 
     func seek(by delta: Double) {
