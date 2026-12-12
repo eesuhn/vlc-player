@@ -13,17 +13,23 @@ The `Makefile` is the single entry point (`make help` lists targets):
 ```sh
 make setup                                   # check toolchain (scripts/check-deps.sh) + install git hooks
 make build                                   # -> build/mkvplayer + build/MKVPlayer.app (swiftc -O, Swift 5), incremental
-make run movie.mkv [SUB=N]                   # setup + build + `open` the app; SUB = MKV track number, 0 = off
+make run [SUB=N]                             # setup + build + terminal movie picker + `open` the app; SUB = MKV track number, 0 = off
 make info movie.mkv                          # list tracks / cue count
 ```
 
-- The movie is a **positional argument** with **no default**, both on purpose (user preference):
-  `make run movie.mkv`. The Makefile treats everything after the first of `run/info/snapshot/test`
-  as the path (rejoined with single spaces) and turns it into silent phony goals; `FILE=` still works
-  as an alternative (not both). Without a movie these targets fail fast with a usage message.
-- `make run` launches the bundle through LaunchServices (`open -W -n … --args <absolute path>`) so the
-  window gets focus; stdout/stderr go to `build/mkvplayer.log`. The bare binary can still be invoked
-  directly: `build/mkvplayer FILE [--sub N|--info|--snapshot|--autotest]`.
+- Movies live in `movies/` (gitignored, along with its `.history.json`). `make run` takes no movie: it
+  runs `build/mkvplayer --pick movies --state movies/.history.json`, an arrow-key menu drawn on
+  `/dev/tty` that prints the chosen absolute path and start seconds on stdout (nothing if cancelled).
+- `info/snapshot/test` take the movie as a **positional argument** with **no default** (user preference):
+  everything after the first of those goals is the path (rejoined with single spaces) and becomes a
+  silent phony goal; `FILE=` still works as an alternative (not both). A name that isn't found is looked
+  up in `movies/`, so `make test shin-godzilla.mkv` works. Without a movie they fail fast with a usage message.
+- `make run` launches the bundle through LaunchServices (`open -W -n … --args <path> --start S --state F`)
+  so the window gets focus; stdout/stderr go to `build/mkvplayer.log`. The bare binary can still be
+  invoked directly: `build/mkvplayer FILE [--sub N|--start SEC|--state FILE|--info|--snapshot|--autotest]`.
+- **Watch history** (`--state`): `AppDelegate` saves position + subtitle track number (0 = off) every 5 s,
+  on subtitle change and on quit; the last 5 % counts as finished (no resume). Launch subtitle priority:
+  `--sub` > saved > default track. Without `--state` nothing is read or written.
 - The build pins `-target <arch>-apple-macos14.0` (`MACOS_MIN`). Without it swiftc stamps the host SDK
   version as the minimum OS and LaunchServices refuses the app (`-10825`). Keep `MACOS_MIN`,
   `LSMinimumSystemVersion` in `Resources/Info.plist` and `scripts/check-deps.sh` in sync; newer APIs
@@ -47,7 +53,7 @@ make info movie.mkv                          # list tracks / cue count
 There is no unit-test target; verify with the built-in self-test modes against a real file:
 
 ```sh
-make test shin-godzilla.mkv               # --snapshot at 0:39 + --autotest (clock, seek, → key, space, timeline click, number keys, full screen)
+make test shin-godzilla.mkv               # --snapshot at 0:39 + --autotest (--start, clock, seek, → key, space, timeline click, ←/→ bursts, full screen, history save)
 make test shin-godzilla.mkv SUB=4         # same with the SRT track
 make snapshot shin-godzilla.mkv AT=1203   # build/snapshot.png at an arbitrary time
 ```
@@ -60,9 +66,11 @@ step in the `--autotest` sequence in `main.swift`, driven by `NSApp.postEvent` (
 **Sandbox gotcha:** inside the Claude Code sandbox, VideoToolbox fails with `-12911`
 (`kVTVideoDecoderMalfunctionErr`) because hardware-decoder access is blocked, and the GUI cannot
 open windows. Run `make test`, `make snapshot` and `make run` with the sandbox disabled; `make build` and
-`make info` work inside it. Git writes to `.git/` also need the sandbox disabled.
+`make info` work inside it. Git writes to `.git/` also need the sandbox disabled. The picker needs a
+terminal: drive it from a Python `pty.fork()` harness with the sandbox disabled (`openpty` is blocked
+inside it, and `script` with piped input hangs).
 
-Test file: `shin-godzilla.mkv` (gitignored) — HEVC Main10 1920x804, AAC-LC stereo (track 2),
+Test file: `movies/shin-godzilla.mkv` (gitignored) — HEVC Main10 1920x804, AAC-LC stereo (track 2),
 PGS subtitles zlib-compressed (track 3, default), SRT (track 4). Good subtitle timestamps: 0:27
 ("Shin Godzilla"), 0:39 (top caption + bottom line), 20:03.
 
@@ -78,9 +86,11 @@ PGS subtitles zlib-compressed (track 3, default), SRT (track 4). Good subtitle t
 | `ControlBar.swift` | `ControlBar` HUD (time labels, timeline, transport, volume, subtitle menu, full screen) and `HUDButton`; `subtitleMenuItems` shared with the menu bar. |
 | `TimelineView.swift` | Custom seek bar: click to jump, drag to scrub, hover preview; seeks once on mouse-up. |
 | `FeedbackView.swift` | Centre badge (SF Symbol + label) confirming actions, fades out, click-through. |
-| `AppDelegate.swift` | Window setup, window-level key monitor, Playback/Subtitles/View menus, subtitle scan thread. |
+| `AppDelegate.swift` | Window setup, window-level key monitor, Playback/Subtitles/View menus, subtitle scan thread, watch-history saves. |
+| `WatchHistory.swift` | `WatchHistory`: per-movie position + subtitle choice in one JSON file keyed by file name (atomic read-modify-write). |
+| `Picker.swift` | `--pick`: raw-mode `/dev/tty` menu (termios `VTIME` timeouts; macOS `poll()` doesn't work on ttys). |
 | `Util.swift` | `formatTime`, `log`. |
-| `main.swift` | CLI parsing, `--info`, `--snapshot` (direct `VTDecompressionSession`), `--autotest`, app launch. |
+| `main.swift` | CLI parsing, `--pick`, `--info`, `--snapshot` (direct `VTDecompressionSession`), `--autotest`, app launch. |
 
 Conventions and invariants:
 

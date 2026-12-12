@@ -11,13 +11,15 @@ Supports HEVC / H.264 / AV1 video, AAC / AC-3 / E-AC-3 audio, and PGS, SRT, ASS/
 Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
-make setup                   # check the toolchain and install git hooks
-make build                   # build build/mkvplayer + build/MKVPlayer.app
-make run movie.mkv [SUB=N]   # build and play; SUB = subtitle track number, 0 = off
+make setup        # check the toolchain and install git hooks
+make build        # build build/mkvplayer + build/MKVPlayer.app
+make run [SUB=N]  # choose a movie from movies/ and play it; SUB = subtitle track number, 0 = off
 ```
 
-Quote paths with spaces (`make run "My Movie (2016).mkv"`). `make run` waits until you quit; the log goes
-to `build/mkvplayer.log`.
+Put your `.mkv` files in `movies/` (gitignored). `make run` lists them in an arrow-key menu with their
+length and where you stopped, and offers to resume or start over. The player remembers the position and
+subtitle track per movie in `movies/.history.json`. `make run` waits until you quit; the log goes to
+`build/mkvplayer.log`.
 
 **Inspecting a file**
 
@@ -26,10 +28,12 @@ make info movie.mkv              # list tracks
 make snapshot movie.mkv AT=120   # frame at 2:00 with subtitles → build/snapshot.png
 ```
 
+These take a path or the name of a file in `movies/`; quote names with spaces.
+
 **Testing**
 
 ```sh
-make test movie.mkv [SUB=N]   # snapshot + live checks (clock, seek, hotkeys, UI) → AUTOTEST PASSED
+make test movie.mkv [SUB=N]   # snapshot + live checks (clock, seek, hotkeys, UI, resume) → AUTOTEST PASSED
 ```
 
 **Maintenance**
@@ -48,7 +52,6 @@ Add `V=1` to any target to echo the commands it runs.
 | `space` / `k` | play / pause |
 | `←` `→` / `j` `l` | back / forward 10 s (`shift`+arrow: 1 min) |
 | `↑` `↓` / `m` | volume ±10 % / mute |
-| `0`–`9` / `home` `end` | jump to 0 %–90 % / start, end |
 | `s` / `c` | next subtitle track (incl. off) |
 | `f` / `⌃⌘F` | full screen (`esc` leaves it) |
 | `q` / `⌘Q` | quit |
@@ -72,8 +75,10 @@ MKVFile (mmap) ─┬─ MKVReader ── PlaybackEngine ─┬─ VTDecompressi
 | `PGS.swift` | Blu-ray PGS bitmap subtitles (RLE + YCbCr palette → `CGImage`). |
 | `Subtitles.swift` | Cue storage and lookup, background pre-scan of subtitle blocks, text/PGS sprite layout. |
 | `PlayerView.swift`, `ControlBar.swift`, `TimelineView.swift`, `FeedbackView.swift` | Video view, HUD control bar, seek bar, action badge. |
-| `AppDelegate.swift` | Window, menus, key monitor. |
-| `main.swift` | CLI (`--info`, `--snapshot`, `--autotest`) and app launch. |
+| `AppDelegate.swift` | Window, menus, key monitor, saving the watch history. |
+| `WatchHistory.swift` | Per-movie resume position and subtitle choice (JSON file). |
+| `Picker.swift` | Terminal movie menu for `make run` (raw `/dev/tty`). |
+| `main.swift` | CLI (`--pick`, `--info`, `--snapshot`, `--autotest`) and app launch. |
 
 Key design points:
 
