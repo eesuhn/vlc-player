@@ -1,6 +1,9 @@
 # Build output (binary + Swift module cache)
 build/
 
+# Movie library and its watch history (make run)
+/movies/
+
 # Media files are test inputs, never committed (also enforced by .githooks/pre-commit)
 *.mkv
 *.mka
