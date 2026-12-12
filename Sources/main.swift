@@ -272,27 +272,34 @@ if let auto = option("--autotest") {
                   String(format: "timeline click at 50%% → clock %.1fs (target %.1fs)", e.currentTime, half))
             if #available(macOS 14.4, *) { check(captureWindow(v, engine: e, to: uiOut), "window UI saved to \(uiOut)") }
         }
-        // Number-key jumps at several speeds; at 10 ms each seek lands while the previous one is in flight.
+        // ←/→ bursts at several speeds; at 10 ms each seek lands while the previous one is in flight.
         func frameDigest() -> Int? {
             guard #available(macOS 14.4, *), let pb = e.videoRenderer.displayedPixelBuffer(),
                   let data = cgImage(from: pb)?.dataProvider?.data else { return nil }
             return (data as Data).hashValue
         }
-        let digitKeyCodes: [UInt16] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
         var digest: Int?
-        for (gap, keys) in [(0.01, String(repeating: "3719528460", count: 6) + "3"), (0.15, "0123456789876543210"), (0.3, "5172839")] {
-            for (i, digit) in keys.enumerated() {
-                step(i == 0 ? 0 : gap) { postKey(digitKeyCodes[digit.wholeNumberValue!], String(digit)) }
+        var burstStart = Date()
+        for (gap, keys) in [(0.01, String(repeating: "rrlrlrrrlr", count: 6) + "l"), (0.15, "rrrrrlllllrrrrlllll"), (0.3, "rlrrlrl")] {
+            for (i, k) in keys.enumerated() {
+                step(i == 0 ? 0 : gap) {
+                    if i == 0 { mark = e.currentTime; burstStart = Date() }
+                    if k == "r" { postKey(124, String(UnicodeScalar(NSRightArrowFunctionKey)!)) }
+                    else { postKey(123, String(UnicodeScalar(NSLeftArrowFunctionKey)!)) }
+                }
             }
             step(2) {
-                let target = e.duration * Double(keys.last!.wholeNumberValue!) / 10
-                check(abs(e.currentTime - target) < 5,
-                      String(format: "number keys every %.2fs → clock %.1fs (target %.1fs)", gap, e.currentTime, target))
+                let net = keys.filter { $0 == "r" }.count - keys.filter { $0 == "l" }.count
+                // Playback runs between the keys but holds while each seek lands, so the clock is somewhere
+                // between the summed jumps and that plus the wall time; a lost or doubled key is 10 s off.
+                let low = mark + Double(net * 10), high = low + Date().timeIntervalSince(burstStart) + 0.5
+                check(e.currentTime > low - 0.5 && e.currentTime < high,
+                      String(format: "←/→ every %.2fs → clock %.1fs (expected %.1f–%.1fs)", gap, e.currentTime, low, high))
                 digest = frameDigest()
             }
             step(1) {
                 let now = frameDigest()
-                check(digest != nil && now != nil && digest != now, "video still advancing after number keys every \(gap)s")
+                check(digest != nil && now != nil && digest != now, "video still advancing after ←/→ every \(gap)s")
             }
         }
         step(0) {

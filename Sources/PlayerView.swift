@@ -167,12 +167,6 @@ final class PlayerView: NSView {
         showFeedback(delta > 0 ? "goforward.\(amount)" : "gobackward.\(amount)", formatTime(max(t, 0)))
     }
 
-    func jump(toFraction f: Double) {
-        let t = engine.duration * min(max(f, 0), 1)
-        engine.seek(to: t)
-        showFeedback("clock.arrow.circlepath", formatTime(t))
-    }
-
     func changeVolume(by delta: Float) {
         engine.audioRenderer.isMuted = false
         engine.volume += delta
@@ -214,8 +208,6 @@ final class PlayerView: NSView {
         case 124: seek(by: shift ? 60 : 10)                     // →
         case 126: changeVolume(by: 0.1)                         // ↑
         case 125: changeVolume(by: -0.1)                        // ↓
-        case 115: jump(toFraction: 0)                           // home
-        case 119: engine.seek(to: engine.duration); showFeedback("forward.end.fill", "End")   // end
         case 53:                                                // esc
             guard isFullScreen else { return false }
             toggleFullScreen()
@@ -228,8 +220,6 @@ final class PlayerView: NSView {
             case "f": toggleFullScreen()
             case "s", "c": cycleSubtitles()
             case "q": NSApp.terminate(nil)
-            case let d where d.count == 1 && ("0"..."9").contains(d):
-                jump(toFraction: Double(Int(d)!) / 10)
             default: return false
             }
         }
