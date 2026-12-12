@@ -1,65 +1,87 @@
-# mkvplayer
+# vlc-player
 
-A small native macOS `.mkv` player with subtitle support, written from scratch in Swift.
+A small native macOS `.mkv` player with subtitle support, written from scratch in Swift (AppKit, no
+third-party libraries). The Matroska demuxer, A/V sync and subtitle rendering are our own code; decoding
+is left to VideoToolbox and AudioToolbox.
 
-- **Demuxer** (`Sources/MKVDemuxer.swift`): own EBML/Matroska parser — mmap'd file, SeekHead, Info,
-  Tracks, Cues (seeking), Clusters, SimpleBlock/BlockGroup, Xiph/EBML/fixed lacing, zlib and
-  header-stripping content encodings.
-- **Decoding/output** (`Sources/Playback.swift`): video packets are decoded with VideoToolbox
-  (HEVC/H.264/AV1), reordered by PTS and shown through `AVSampleBufferDisplayLayer`; audio packets go to
-  AudioToolbox (AAC/AC-3/E-AC-3) via `AVSampleBufferAudioRenderer` with sample-accurate timestamps; both
-  are kept in sync by an `AVSampleBufferRenderSynchronizer`. Seeks are frame-accurate (decode from
-  keyframe, skip earlier frames).
-- **Subtitles** (`Sources/PGS.swift`, `Sources/Subtitles.swift`): Blu-ray PGS bitmap decoder
-  (RLE + YCbCr palettes) and SRT/ASS/WebVTT text rendering, drawn as a layer over the video.
-  Subtitle tracks are pre-scanned in the background at startup, straight from the blocks the Cues index
-  points at when it covers them (mkvmerge files: well under 1 s), otherwise by walking every cluster.
+Supports HEVC / H.264 / AV1 video, AAC / AC-3 / E-AC-3 audio, and PGS, SRT, ASS/SSA and WebVTT subtitles.
 
-## Build & run
+## Setup & build
 
 Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
-make run ~/Movies/movie.mkv               # checks deps, installs git hooks, builds MKVPlayer.app, plays the movie
-make run "My Movie (2016).mkv" SUB=4      # quote names with spaces; SUB picks a subtitle track (0 = off)
-make info movie.mkv                       # list tracks
-make help                                 # all targets
+make setup                   # check the toolchain and install git hooks
+make build                   # build build/mkvplayer + build/MKVPlayer.app
+make run movie.mkv [SUB=N]   # build and play; SUB = subtitle track number, 0 = off
 ```
 
-`make run` opens `build/MKVPlayer.app` and waits until you quit; the player's log goes to
-`build/mkvplayer.log`.
+Quote paths with spaces (`make run "My Movie (2016).mkv"`). `make run` waits until you quit; the log goes
+to `build/mkvplayer.log`.
 
-## Using the player
+**Inspecting a file**
 
-Move the mouse to show the control bar (it fades out after 2.5 s of playback without movement):
-elapsed / remaining time (click it to show the total) around a timeline you can click or drag to seek,
-with a time preview while hovering; skip ±10 s and play/pause on the left; volume, subtitle track
-menu and full screen on the right. Click the video to play/pause, double-click for full screen.
-Subtitles move up while the bar is visible so it never covers them.
+```sh
+make info movie.mkv              # list tracks
+make snapshot movie.mkv AT=120   # frame at 2:00 with subtitles → build/snapshot.png
+```
+
+**Testing**
+
+```sh
+make test movie.mkv [SUB=N]   # snapshot + live checks (clock, seek, hotkeys, UI) → AUTOTEST PASSED
+```
+
+**Maintenance**
+
+```sh
+make deps    # re-check the toolchain
+make hooks   # install the git hooks only
+make clean   # remove build output
+make help    # list all targets
+```
+
+Add `V=1` to any target to echo the commands it runs.
 
 | Key | Action |
 |---|---|
 | `space` / `k` | play / pause |
 | `←` `→` / `j` `l` | back / forward 10 s (`shift`+arrow: 1 min) |
-| `↑` `↓` | volume ±10 % |
-| `m` | mute |
-| `0`–`9` | jump to 0 %–90 % |
-| `home` / `end` | start / end |
+| `↑` `↓` / `m` | volume ±10 % / mute |
+| `0`–`9` / `home` `end` | jump to 0 %–90 % / start, end |
 | `s` / `c` | next subtitle track (incl. off) |
 | `f` / `⌃⌘F` | full screen (`esc` leaves it) |
 | `q` / `⌘Q` | quit |
 
-The same actions are in the Playback, Subtitles and View menus.
+Movie files are never committed: they are gitignored, and the pre-commit hook rejects media files and
+anything over 5 MB.
 
-## Testing
+## Architecture
 
-```sh
-make test movie.mkv              # snapshot + live checks (clock, seek, hotkeys, timeline click, full screen) → AUTOTEST PASSED
-make snapshot movie.mkv AT=120   # build/snapshot.png: frame at 2:00 with subtitles burned in
+```
+MKVFile (mmap) ─┬─ MKVReader ── PlaybackEngine ─┬─ VTDecompressionSession → reorder by PTS → AVSampleBufferDisplayLayer
+                │                               └─ AVSampleBufferAudioRenderer (AudioToolbox)
+                │                                   both under one AVSampleBufferRenderSynchronizer
+                └─ MKVReader ── SubtitleScanner → SubtitleTrack → SubtitleRenderer → overlay view
 ```
 
-## Repository rules
+| File | Role |
+|---|---|
+| `MKVDemuxer.swift` | EBML/Matroska parser: SeekHead, Info, Tracks, Cues, Clusters, lacing, zlib / header-stripping; cue-based seek; read-ahead. |
+| `Playback.swift` | Codec format descriptions, `CMSampleBuffer` builders, `PlaybackEngine` (decode, A/V feed, seek). |
+| `PGS.swift` | Blu-ray PGS bitmap subtitles (RLE + YCbCr palette → `CGImage`). |
+| `Subtitles.swift` | Cue storage and lookup, background pre-scan of subtitle blocks, text/PGS sprite layout. |
+| `PlayerView.swift`, `ControlBar.swift`, `TimelineView.swift`, `FeedbackView.swift` | Video view, HUD control bar, seek bar, action badge. |
+| `AppDelegate.swift` | Window, menus, key monitor. |
+| `main.swift` | CLI (`--info`, `--snapshot`, `--autotest`) and app launch. |
 
-Movie files are test inputs and are never committed: they are gitignored, and the pre-commit hook in
-`.githooks/` (installed by `make setup` / `make run`) rejects media files and anything over 5 MB,
-even when added with `git add -f`.
+Key design points:
+
+- Timestamps are `Int64` nanoseconds throughout.
+- Video is decoded by us (not the display layer) and reordered by PTS before display — avoids dropped
+  frames.
+- Audio timestamps are counted in samples from the last start/seek, not taken from the container's
+  rounded block times — avoids clicks.
+- Seeks jump to the cue at/before the target, decode but skip earlier frames, so they are frame-accurate.
+- Subtitle tracks are pre-scanned in the background, reading only the blocks the Cues index points at when
+  it covers them.
