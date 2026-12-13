@@ -12,14 +12,14 @@ Requires macOS 14+ and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
 make setup        # check the toolchain and install git hooks
-make build        # build build/mkvplayer + build/MKVPlayer.app
+make build        # build build/vlc-player + build/vlc-player.app
 make run [SUB=N]  # choose a movie from movies/ and play it; SUB = subtitle track number, 0 = off
 ```
 
 Put your `.mkv` files in `movies/` (gitignored). `make run` lists them in an arrow-key menu with their
 length and where you stopped, and offers to resume or start over. The player remembers the position and
 subtitle track per movie in `movies/.history.json`. `make run` waits until you quit; the log goes to
-`build/mkvplayer.log`.
+`build/vlc-player.log`.
 
 **Inspecting a file**
 

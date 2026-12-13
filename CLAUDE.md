@@ -12,21 +12,21 @@ The `Makefile` is the single entry point (`make help` lists targets):
 
 ```sh
 make setup                                   # check toolchain (scripts/check-deps.sh) + install git hooks
-make build                                   # -> build/mkvplayer + build/MKVPlayer.app (swiftc -O, Swift 5), incremental
+make build                                   # -> build/vlc-player + build/vlc-player.app (swiftc -O, Swift 5), incremental
 make run [SUB=N]                             # setup + build + terminal movie picker + `open` the app; SUB = MKV track number, 0 = off
 make info movie.mkv                          # list tracks / cue count
 ```
 
 - Movies live in `movies/` (gitignored, along with its `.history.json`). `make run` takes no movie: it
-  runs `build/mkvplayer --pick movies --state movies/.history.json`, an arrow-key menu drawn on
+  runs `build/vlc-player --pick movies --state movies/.history.json`, an arrow-key menu drawn on
   `/dev/tty` that prints the chosen absolute path and start seconds on stdout (nothing if cancelled).
 - `info/snapshot/test` take the movie as a **positional argument** with **no default** (user preference):
   everything after the first of those goals is the path (rejoined with single spaces) and becomes a
   silent phony goal; `FILE=` still works as an alternative (not both). A name that isn't found is looked
   up in `movies/`, so `make test shin-godzilla.mkv` works. Without a movie they fail fast with a usage message.
 - `make run` launches the bundle through LaunchServices (`open -W -n … --args <path> --start S --state F`)
-  so the window gets focus; stdout/stderr go to `build/mkvplayer.log`. The bare binary can still be
-  invoked directly: `build/mkvplayer FILE [--sub N|--start SEC|--state FILE|--info|--snapshot|--autotest]`.
+  so the window gets focus; stdout/stderr go to `build/vlc-player.log`. The bare binary can still be
+  invoked directly: `build/vlc-player FILE [--sub N|--start SEC|--state FILE|--info|--snapshot|--autotest]`.
 - **Watch history** (`--state`): `AppDelegate` saves position + subtitle track number (0 = off) every 5 s,
   on subtitle change and on quit; the last 5 % counts as finished (no resume). Launch subtitle priority:
   `--sub` > saved > default track. Without `--state` nothing is read or written.
@@ -37,7 +37,7 @@ make info movie.mkv                          # list tracks / cue count
 - The toolchain check runs once and is cached in `build/.deps-ok`; `make deps`/`make setup` force a
   re-check, editing `scripts/check-deps.sh` or `make clean` invalidates it. The hook step is silent
   unless it installs something. Keep routine targets (`run`, `build`, …) quiet: prefix recipe lines with
-  `$(Q)` (not `@`) so `make … V=1` can echo them; a rebuild prints only `Building mkvplayer…` plus
+  `$(Q)` (not `@`) so `make … V=1` can echo them; a rebuild prints only `Building vlc-player…` plus
   compiler diagnostics, and an up-to-date build prints nothing.
 - Adding, deleting or renaming a file in `Sources/` forces a rebuild: the file list is recorded in
   `build/.sources`, and when it differs the old binary is removed (mtime checks alone miss deletions).

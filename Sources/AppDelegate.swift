@@ -126,8 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let arrowUp = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
         let arrowDown = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
 
-        let app = submenu("MKV Player")
-        app.addItem(withTitle: "Quit MKV Player", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let app = submenu("vlc-player")
+        app.addItem(withTitle: "Quit vlc-player", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let playback = submenu("Playback")
         add(playback, "Play/Pause", #selector(menuPlayPause), " ")

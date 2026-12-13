@@ -44,9 +44,9 @@ AT        ?= 39
 SWIFTC    ?= swiftc
 
 BUILD_DIR := build
-BIN       := $(BUILD_DIR)/mkvplayer
-APP       := $(BUILD_DIR)/MKVPlayer.app
-RUN_LOG   := $(BUILD_DIR)/mkvplayer.log
+BIN       := $(BUILD_DIR)/vlc-player
+APP       := $(BUILD_DIR)/vlc-player.app
+RUN_LOG   := $(BUILD_DIR)/vlc-player.log
 # Touched after a successful toolchain check, so routine builds skip it. `make deps` forces a re-check;
 # editing the check script or `make clean` invalidates it.
 DEPS_STAMP := $(BUILD_DIR)/.deps-ok
@@ -95,19 +95,19 @@ hooks: ## Install the repo's git hooks (blocks committing media files)
 		echo "warning: not a git checkout, skipping hook installation"; \
 	fi
 
-build: $(DEPS_STAMP) $(APP) ## Compile build/mkvplayer and bundle build/MKVPlayer.app (incremental; V=1 for commands)
+build: $(DEPS_STAMP) $(APP) ## Compile build/vlc-player and bundle build/vlc-player.app (incremental; V=1 for commands)
 	@:
 
 $(BIN): $(SOURCES) Makefile
 	$(Q)mkdir -p $(BUILD_DIR)
-	@echo "Building mkvplayer…"
+	@echo "Building vlc-player…"
 	$(Q)$(SWIFTC) $(SWIFTFLAGS) -o $@ $(SOURCES)
 
 # A real .app bundle: LaunchServices gives it focus, a Dock icon and its own menu bar name.
 $(APP): $(BIN) Resources/Info.plist
 	$(Q)rm -rf "$@" && mkdir -p "$@/Contents/MacOS"
 	$(Q)cp Resources/Info.plist "$@/Contents/Info.plist"
-	$(Q)cp $(BIN) "$@/Contents/MacOS/mkvplayer"
+	$(Q)cp $(BIN) "$@/Contents/MacOS/vlc-player"
 	$(Q)codesign --force --sign - "$@" >/dev/null 2>&1 || { echo "error: codesign failed for $@" >&2; exit 1; }
 
 check-file:
@@ -120,7 +120,7 @@ check-file:
 		exit 1; \
 	fi
 
-run: $(DEPS_STAMP) hooks build ## Choose a movie from movies/ and play it [SUB=N]; logs go to build/mkvplayer.log
+run: $(DEPS_STAMP) hooks build ## Choose a movie from movies/ and play it [SUB=N]; logs go to build/vlc-player.log
 	$(Q)sel=$$($(BIN) --pick $(MOVIES_DIR) --state "$(HISTORY)") || exit 1; [ -n "$$sel" ] || exit 0; \
 	movie=$$(printf '%s\n' "$$sel" | sed -n 1p); start=$$(printf '%s\n' "$$sel" | sed -n 2p); \
 	open -W -n "$(APP)" --stdout "$(CURDIR)/$(RUN_LOG)" --stderr "$(CURDIR)/$(RUN_LOG)" \

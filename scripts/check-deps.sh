@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verifies the toolchain needed to build and run mkvplayer. Exits non-zero with a fix-it hint
+# Verifies the toolchain needed to build and run vlc-player. Exits non-zero with a fix-it hint
 # for every missing requirement, so `make` stops before a confusing compiler error.
 set -u
 
@@ -17,10 +17,10 @@ if [ "$(uname -s)" = "Darwin" ]; then
     if [ "$major" -ge "$MIN_MACOS_MAJOR" ]; then
         ok "macOS $ver"
     else
-        fail "macOS $ver is too old" "mkvplayer needs macOS $MIN_MACOS_MAJOR or newer"
+        fail "macOS $ver is too old" "vlc-player needs macOS $MIN_MACOS_MAJOR or newer"
     fi
 else
-    fail "not running on macOS ($(uname -s))" "mkvplayer uses AppKit/AVFoundation and only builds on macOS"
+    fail "not running on macOS ($(uname -s))" "vlc-player uses AppKit/AVFoundation and only builds on macOS"
 fi
 
 if xcode-select -p >/dev/null 2>&1; then

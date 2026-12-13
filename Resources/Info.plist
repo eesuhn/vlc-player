@@ -5,15 +5,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>MKV Player</string>
+	<string>vlc-player</string>
 	<key>CFBundleExecutable</key>
-	<string>mkvplayer</string>
+	<string>vlc-player</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.mkvplayer</string>
+	<string>local.vlc-player</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>MKV Player</string>
+	<string>vlc-player</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 import VideoToolbox
 
 let usage = """
-usage: mkvplayer <file.mkv> [options]
-       mkvplayer --pick DIR [--state FILE]
+usage: vlc-player <file.mkv> [options]
+       vlc-player --pick DIR [--state FILE]
   (no options)               open the player window
   --sub N                    start with subtitle track N (MKV track number), 0 = off
   --start SEC                start playing at SEC seconds
